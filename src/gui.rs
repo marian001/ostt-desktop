@@ -318,7 +318,7 @@ impl App {
             ui.label(egui::RichText::new(label).heading().strong());
         });
         if service.running && !service.model.is_empty() {
-            ui.label(egui::RichText::new(format!("{}  ·  {}", service.model, service.backend)).weak());
+            ui.label(egui::RichText::new(format!("Model: {}  ·  {}", service.model, service.backend)).weak());
             if service.word != "loading" {
                 if let Some(line) = languages_line(&service.langs, service.translating) {
                     ui.label(line);
