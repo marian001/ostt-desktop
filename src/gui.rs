@@ -112,8 +112,14 @@ struct App {
     captured: Vec<egui::Event>,
     lang_dialog: Option<LanguageDialog>,
     detector: Option<Child>,
+    /// Apply the ticked languages as soon as the detector download succeeds.
+    detector_apply: bool,
+    detector_error: String,
     shot: Option<(String, u32)>,
 }
+
+static LANGS_OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LANGS_ACTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -255,6 +261,8 @@ impl App {
             captured: Vec::new(),
             lang_dialog: None,
             detector: None,
+            detector_apply: false,
+            detector_error: String::new(),
             config,
             devices,
             sources: capture_sources(),
@@ -879,8 +887,10 @@ impl App {
 
     fn language_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.lang_dialog.take() else { return };
+        let mut finished = None;
         if let Some(child) = self.detector.as_mut() {
-            if let Ok(Some(_)) = child.try_wait() {
+            if let Ok(Some(status)) = child.try_wait() {
+                finished = Some(status.success());
                 self.detector = None;
             }
         }
@@ -888,6 +898,23 @@ impl App {
         let ignores_list = active.starts_with("parakeet");
         let detector_installed = config::langid_path().is_file();
         let (mut apply, mut close) = (false, false);
+        if let Some(ok) = finished {
+            if ok && detector_installed {
+                self.detector_error.clear();
+                // The download was started by "Download detector and apply": finish the job.
+                apply = self.detector_apply && dialog.selected.len() >= 2;
+            } else {
+                self.detector_error = "The download did not finish. Check the internet connection and try again.".into();
+            }
+            self.detector_apply = false;
+        }
+        let downloading = self.detector.is_some();
+        let needs_detector = dialog.selected.len() >= 2 && !ignores_list && !detector_installed;
+        let detector_part = config::langid_path().with_file_name(format!("{}.part", catalog::LANGUAGE_ID.file));
+        let detector_size = format!("{:.0} MB", catalog::LANGUAGE_ID.bytes as f64 / 1e6);
+        let act_hook = self.shot.is_some()
+            && std::env::var_os("OSTT_GUI_LANGS_ACT").is_some()
+            && !LANGS_ACTED.swap(true, std::sync::atomic::Ordering::Relaxed);
         let response = egui::Modal::new(egui::Id::new("languages")).show(ctx, |ui| {
             ui.set_width(430.0);
             ui.label(egui::RichText::new("Languages").heading().strong());
@@ -906,7 +933,7 @@ impl App {
                     let mut ticked = dialog.selected.contains(code);
                     let full = !ticked && dialog.selected.len() >= crate::language_selection::MAX_ALLOWED;
                     let label = if name == *code { name } else { format!("{name}   ({code})") };
-                    if ui.add_enabled(!full, egui::Checkbox::new(&mut ticked, label)).changed() {
+                    if ui.add_enabled(!full && !downloading, egui::Checkbox::new(&mut ticked, label)).changed() {
                         if ticked {
                             dialog.selected.push(code.clone());
                         } else {
@@ -927,51 +954,80 @@ impl App {
             };
             ui.label(summary);
             let amber = egui::Color32::from_rgb(230, 160, 40);
-            let mut blocked = false;
             if dialog.selected.is_empty() && active.starts_with("canary") {
                 ui.colored_label(amber, "Canary needs a language; without one it may translate into English.");
             }
-            if dialog.selected.len() >= 2 {
-                if ignores_list {
-                    ui.colored_label(amber, "Parakeet picks the language itself and ignores this list.");
-                } else if !detector_installed {
-                    blocked = true;
-                    ui.colored_label(amber, "Several languages need the language detector (27 MB, one-time download).");
-                    if self.detector.is_some() {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Downloading the detector…");
-                        });
-                    } else if ui.button("Download detector").clicked() {
-                        if let Ok(exe) = std::env::current_exe() {
-                            self.detector = Command::new(exe)
-                                .args(["download", "langid"])
-                                .env("OSTT_QUIET_DOWNLOAD", "1")
-                                .stdin(Stdio::null())
-                                .stdout(Stdio::null())
-                                .stderr(Stdio::null())
-                                .spawn()
-                                .ok();
-                        }
+            if dialog.selected.len() >= 2 && ignores_list {
+                ui.colored_label(amber, "Parakeet picks the language itself and ignores this list.");
+            }
+            if needs_detector {
+                egui::Frame::group(ui.style()).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(egui::RichText::new("Language detector needed").strong().color(amber));
+                    ui.label(format!(
+                        "With several languages, a small detector picks the right one for each recording. \
+                         It is a one-time {detector_size} download and works offline afterwards."
+                    ));
+                    if downloading {
+                        let done = std::fs::metadata(&detector_part)
+                            .map(|meta| meta.len() as f32 / catalog::LANGUAGE_ID.bytes as f32)
+                            .unwrap_or(0.0);
+                        ui.add(egui::ProgressBar::new(done.min(1.0)).show_percentage());
+                        ui.label(egui::RichText::new("Downloading — your languages are applied when it finishes.").weak());
+                    } else if !self.detector_error.is_empty() {
+                        ui.colored_label(egui::Color32::from_rgb(220, 60, 60), &self.detector_error);
                     }
-                }
+                });
             }
             if dialog.selected.len() >= crate::language_selection::MAX_ALLOWED {
                 ui.label(egui::RichText::new("Eight languages is the limit.").weak());
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(!blocked, egui::Button::new("Apply")).clicked() {
-                    apply = true;
+                let primary = match (needs_detector, self.detector_error.is_empty()) {
+                    (false, _) => "Apply",
+                    (true, true) => "Download detector and apply",
+                    (true, false) => "Try again",
+                };
+                if ui.add_enabled(!downloading, egui::Button::new(primary)).clicked() || act_hook {
+                    if needs_detector {
+                        self.detector_error.clear();
+                        self.detector = std::env::current_exe().ok().and_then(|exe| {
+                            Command::new(exe)
+                                .args(["download", "langid"])
+                                .env("OSTT_QUIET_DOWNLOAD", "1")
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn()
+                                .ok()
+                        });
+                        self.detector_apply = self.detector.is_some();
+                        if self.detector.is_none() {
+                            self.detector_error = "Could not start the download.".into();
+                        }
+                    } else {
+                        apply = true;
+                    }
                 }
                 if ui.button("Cancel").clicked() {
                     close = true;
                 }
-                if ui.add_enabled(!dialog.selected.is_empty(), egui::Button::new("Untick all")).clicked() {
+                if ui.add_enabled(!dialog.selected.is_empty() && !downloading, egui::Button::new("Untick all")).clicked() {
                     dialog.selected.clear();
                 }
             });
         });
+        let closing = !apply && (close || response.should_close());
+        if closing {
+            // Leaving the dialog abandons a running download; the partial file resumes next time.
+            if let Some(mut child) = self.detector.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            self.detector_apply = false;
+            self.detector_error.clear();
+        }
         if apply {
             let (language, languages) = match dialog.selected.len() {
                 0 => ("auto".to_string(), String::new()),
@@ -986,7 +1042,7 @@ impl App {
                 }
                 Err(error) => self.notice = error,
             }
-        } else if !close && !response.should_close() {
+        } else if !closing {
             self.lang_dialog = Some(dialog);
         }
         if self.detector.is_some() {
@@ -1036,8 +1092,16 @@ impl eframe::App for App {
         if self.capturing && self.page != Page::Settings {
             self.capturing = false;
         }
-        if self.shot.is_some() && std::env::var_os("OSTT_GUI_LANGS").is_some() && self.lang_dialog.is_none() {
-            self.open_language_dialog();
+        // Self-check hook: OSTT_GUI_LANGS opens the language dialog once; a value such as
+        // `sk,en` ticks exactly those, and OSTT_GUI_LANGS_ACT presses its main button once.
+        if self.shot.is_some() && !LANGS_OPENED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(preset) = std::env::var("OSTT_GUI_LANGS") {
+                self.open_language_dialog();
+                let preset = crate::language_selection::parse_allowed(&preset);
+                if let (false, Some(dialog)) = (preset.is_empty(), self.lang_dialog.as_mut()) {
+                    dialog.selected = preset;
+                }
+            }
         }
         let service = lock(&self.service).clone();
         egui::Panel::left("nav").resizable(false).exact_size(170.0).show(ui, |ui| {
