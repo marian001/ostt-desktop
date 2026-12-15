@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use crate::catalog;
 use crate::config::{self, Config};
+use crate::i18n::{self, t, tf};
 use crate::shortcut::{self, Combo};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,6 +73,9 @@ const LANGUAGE_NAMES: &[(&str, &str)] = &[
 ];
 
 fn language_name(code: &str) -> String {
+    if let Some(name) = i18n::language_name(code) {
+        return name.to_string();
+    }
     LANGUAGE_NAMES
         .iter()
         .find(|(known, _)| *known == code)
@@ -117,6 +121,9 @@ struct App {
     detector_error: String,
     shot: Option<(String, u32)>,
 }
+
+/// Width of the label column, shared by the settings sections so their controls line up.
+const LABEL_COLUMN: f32 = 190.0;
 
 static LANGS_OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LANGS_ACTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -310,14 +317,14 @@ impl App {
 
     fn status_line(&self, ui: &mut egui::Ui, service: &Service) {
         let (color, label) = if !service.running {
-            (egui::Color32::from_rgb(150, 150, 150), "Service not running".to_string())
+            (egui::Color32::from_rgb(150, 150, 150), t("Service not running").to_string())
         } else {
             match service.word.as_str() {
-                "recording" => (egui::Color32::from_rgb(220, 60, 60), "Recording".to_string()),
-                "transcribing" => (egui::Color32::from_rgb(230, 160, 40), "Transcribing".to_string()),
-                "loading" => (egui::Color32::from_rgb(230, 160, 40), "Loading model".to_string()),
-                "error" => (egui::Color32::from_rgb(220, 60, 60), "Model not loaded".to_string()),
-                _ => (egui::Color32::from_rgb(70, 170, 90), "Ready".to_string()),
+                "recording" => (egui::Color32::from_rgb(220, 60, 60), t("Recording").to_string()),
+                "transcribing" => (egui::Color32::from_rgb(230, 160, 40), t("Transcribing").to_string()),
+                "loading" => (egui::Color32::from_rgb(230, 160, 40), t("Loading model").to_string()),
+                "error" => (egui::Color32::from_rgb(220, 60, 60), t("Model not loaded").to_string()),
+                _ => (egui::Color32::from_rgb(70, 170, 90), t("Ready").to_string()),
             }
         };
         ui.horizontal(|ui| {
@@ -326,7 +333,7 @@ impl App {
             ui.label(egui::RichText::new(label).heading().strong());
         });
         if service.running && !service.model.is_empty() {
-            ui.label(egui::RichText::new(format!("Model: {}  ·  {}", service.model, service.backend)).weak());
+            ui.label(egui::RichText::new(format!("{}: {}  ·  {}", t("Model"), service.model, service.backend)).weak());
             if service.word != "loading" {
                 if let Some(line) = languages_line(&service.langs, service.translating) {
                     ui.label(line);
@@ -342,39 +349,39 @@ impl App {
         self.status_line(ui, service);
         ui.add_space(6.0);
         if !service.running {
-            ui.label("The background service keeps the model loaded and listens for the shortcut.");
-            if ui.button("Start service").clicked() && !systemctl(&["start", "ostt.service"]) {
-                self.notice = "Could not start ostt.service — run ./install.sh first.".into();
+            ui.label(t("The background service keeps the model loaded and listens for the shortcut."));
+            if ui.button(t("Start service")).clicked() && !systemctl(&["start", "ostt.service"]) {
+                self.notice = t("Could not start ostt.service — run ./install.sh first.").into();
             }
         }
         if self.needs_language() {
             ui.colored_label(
                 egui::Color32::from_rgb(230, 160, 40),
-                "Canary needs a language. Without one it may translate into English — set it under Settings.",
+                t("Canary needs a language. Without one it may translate into English — set it under Settings."),
             );
         }
 
         ui.separator();
-        ui.label(egui::RichText::new("Try it").strong());
-        ui.label(egui::RichText::new("A test recording shows the text here and types nothing.").weak());
+        ui.label(egui::RichText::new(t("Try it")).strong());
+        ui.label(egui::RichText::new(t("A test recording shows the text here and types nothing.")).weak());
         let file_busy = lock(&self.file_job).busy;
         ui.horizontal(|ui| {
             let recording = service.word == "recording";
             let ready = service.running && (service.word == "idle" || recording) && !file_busy;
-            let label = if recording { "Finish and transcribe" } else { "Start test recording" };
+            let label = if recording { t("Finish and transcribe") } else { t("Start test recording") };
             if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
                 let _ = crate::daemon::request(if recording { "stop" } else { "start-test" });
             }
-            if recording && ui.button("Discard").clicked() {
+            if recording && ui.button(t("Discard")).clicked() {
                 let _ = crate::daemon::request("cancel");
             }
             let idle = service.running && service.word == "idle" && !file_busy;
-            if ui.add_enabled(idle, egui::Button::new("Transcribe a file…")).clicked() {
+            if ui.add_enabled(idle, egui::Button::new(t("Transcribe a file…"))).clicked() {
                 self.pick_file();
             }
             if file_busy {
                 ui.spinner();
-                ui.label("Transcribing file…");
+                ui.label(t("Transcribing file…"));
             }
         });
         if let Some(done) = lock(&self.file_job).done.take() {
@@ -395,38 +402,30 @@ impl App {
             field.request_focus();
         }
         ui.horizontal(|ui| {
-            if ui.add_enabled(!self.result.is_empty(), egui::Button::new("Copy")).clicked() {
+            if ui.add_enabled(!self.result.is_empty(), egui::Button::new(t("Copy"))).clicked() {
                 ui.ctx().copy_text(self.result.clone());
             }
-            if ui.add_enabled(!self.result.is_empty(), egui::Button::new("Clear")).clicked() {
+            if ui.add_enabled(!self.result.is_empty(), egui::Button::new(t("Clear"))).clicked() {
                 self.result.clear();
             }
         });
 
         ui.separator();
-        ui.label(egui::RichText::new("Keyboard shortcut").strong());
+        ui.label(egui::RichText::new(t("Keyboard shortcut")).strong());
         ui.horizontal(|ui| {
             match &self.shortcut {
                 Some(combo) => {
                     ui.monospace(combo.to_string());
-                    ui.label(egui::RichText::new("starts and finishes dictation.").weak());
+                    ui.label(egui::RichText::new(t("starts and finishes dictation.")).weak());
                 }
                 None => {
-                    ui.label(egui::RichText::new("None set; dictation starts from the tray icon.").weak());
+                    ui.label(egui::RichText::new(t("None set; dictation starts from the tray icon.")).weak());
                 }
             }
-            if ui.small_button("Change…").clicked() {
+            if ui.small_button(t("Change…")).clicked() {
                 self.page = Page::Settings;
             }
         });
-        ui.add_space(4.0);
-        if ui.checkbox(&mut self.autostart, "Start the service when I log in").changed() {
-            let wanted = self.autostart;
-            if !systemctl(&[if wanted { "enable" } else { "disable" }, "ostt.service"]) {
-                self.autostart = !wanted;
-                self.notice = "Could not change the login setting — run ./install.sh first.".into();
-            }
-        }
     }
 
     fn pick_file(&mut self) {
@@ -434,7 +433,7 @@ impl App {
         lock(&job).busy = true;
         std::thread::spawn(move || {
             let picked = Command::new("zenity")
-                .args(["--file-selection", "--title=Choose an audio file"])
+                .args(["--file-selection", &format!("--title={}", t("Choose an audio file"))])
                 .stderr(Stdio::null())
                 .output()
                 .ok()
@@ -455,16 +454,16 @@ impl App {
     }
 
     fn page_models(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("Speech models").heading().strong());
+        ui.label(egui::RichText::new(t("Speech models")).heading().strong());
         ui.add_space(4.0);
         ui.label(
-            egui::RichText::new("Downloads come from huggingface.co/handy-computer and are installed only when size and SHA-256 match.")
+            egui::RichText::new(t("Downloads come from huggingface.co/handy-computer and are installed only when size and SHA-256 match."))
                 .weak(),
         );
         if self.needs_language() {
             ui.colored_label(
                 egui::Color32::from_rgb(230, 160, 40),
-                "Canary needs a language. Without one it may translate into English — set it under Settings.",
+                t("Canary needs a language. Without one it may translate into English — set it under Settings."),
             );
         }
 
@@ -478,7 +477,7 @@ impl App {
         if let Some((file, ok)) = finished {
             self.download = None;
             self.installed = installed_files();
-            self.notice = if ok { String::new() } else { format!("Download of {file} failed; press Download again to resume.") };
+            self.notice = if ok { String::new() } else { tf("Download of {file} failed; press Download again to resume.", &[("file", file)]) };
         }
 
         let active = self.active_file();
@@ -508,7 +507,7 @@ impl App {
                         egui::Label::new(egui::RichText::new(if speaks_slovak(entry.file) { "SK" } else { "" }).weak()),
                     );
                     if is_active {
-                        ui.label(egui::RichText::new("✔ In use").color(egui::Color32::from_rgb(70, 170, 90)));
+                        ui.label(egui::RichText::new(t("✔ In use")).color(egui::Color32::from_rgb(70, 170, 90)));
                     } else if downloading == Some(entry.file) {
                         let done = self
                             .download
@@ -516,30 +515,30 @@ impl App {
                             .and_then(|download| std::fs::metadata(&download.part).ok().map(|m| m.len() as f32 / download.bytes as f32))
                             .unwrap_or(0.0);
                         ui.add(egui::ProgressBar::new(done.min(1.0)).desired_width(150.0).show_percentage());
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(t("Cancel")).clicked() {
                             action = Some(("cancel", entry.file));
                         }
                     } else if installed {
-                        if ui.button("Use").clicked() {
+                        if ui.button(t("Use")).clicked() {
                             action = Some(("use", entry.file));
                         }
                         if self.confirm_remove == Some(entry.file) {
-                            if ui.button("Really remove").clicked() {
+                            if ui.button(t("Really remove")).clicked() {
                                 action = Some(("remove", entry.file));
                             }
-                            if ui.button("Keep").clicked() {
+                            if ui.button(t("Keep")).clicked() {
                                 action = Some(("keep", entry.file));
                             }
-                        } else if ui.button("Remove").clicked() {
+                        } else if ui.button(t("Remove")).clicked() {
                             action = Some(("ask", entry.file));
                         }
-                    } else if ui.add_enabled(downloading.is_none(), egui::Button::new("Download")).clicked() {
+                    } else if ui.add_enabled(downloading.is_none(), egui::Button::new(t("Download"))).clicked() {
                         action = Some(("download", entry.file));
                     }
                 });
             }
             ui.add_space(8.0);
-            ui.label(egui::RichText::new("SK = the catalogue lists Slovak for this model.").weak());
+            ui.label(egui::RichText::new(t("SK = the catalogue lists Slovak for this model.")).weak());
         });
 
         match action {
@@ -586,12 +585,12 @@ impl App {
     }
 
     fn page_dictionary(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("Dictionary").heading().strong());
+        ui.label(egui::RichText::new(t("Dictionary")).heading().strong());
         ui.add_space(4.0);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.label(egui::RichText::new("Preferred words").strong());
+            ui.label(egui::RichText::new(t("Preferred words")).strong());
             ui.label(
-                egui::RichText::new("One word or phrase per line. A close spelling in the transcript is replaced by yours. Up to 128 entries.")
+                egui::RichText::new(t("One word or phrase per line. A close spelling in the transcript is replaced by yours. Up to 128 entries."))
                     .weak(),
             );
             ui.add(
@@ -602,7 +601,7 @@ impl App {
                     .hint_text("Tailscale"),
             );
             ui.horizontal(|ui| {
-                if ui.button("Save words").clicked() {
+                if ui.button(t("Save words")).clicked() {
                     self.terms_note = save_checked(&config::terms_path(), &self.terms, |path, raw| {
                         raw.trim().is_empty() || crate::custom_terms::load_terms(path).is_some()
                     });
@@ -611,9 +610,9 @@ impl App {
             });
 
             ui.add_space(12.0);
-            ui.label(egui::RichText::new("Exact corrections").strong());
+            ui.label(egui::RichText::new(t("Exact corrections")).strong());
             ui.label(
-                egui::RichText::new("One rule per line: what was heard => what to write. Up to 32 rules; digits must stay the same on both sides.")
+                egui::RichText::new(t("One rule per line: what was heard => what to write. Up to 32 rules; digits must stay the same on both sides."))
                     .weak(),
             );
             ui.add(
@@ -624,7 +623,7 @@ impl App {
                     .hint_text("tail scale => Tailscale"),
             );
             ui.horizontal(|ui| {
-                if ui.button("Save corrections").clicked() {
+                if ui.button(t("Save corrections")).clicked() {
                     self.corrections_note = save_checked(&config::corrections_path(), &self.corrections, |_, raw| {
                         raw.trim().is_empty() || crate::personal_corrections::parse(raw).is_ok()
                     });
@@ -632,30 +631,32 @@ impl App {
                 ui.label(egui::RichText::new(&self.corrections_note).weak());
             });
             ui.add_space(6.0);
-            ui.label(egui::RichText::new("Both lists apply from the next dictation; no restart needed.").weak());
+            ui.label(egui::RichText::new(t("Both lists apply from the next dictation; no restart needed.")).weak());
         });
     }
 
     fn page_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("Settings").heading().strong());
+        ui.label(egui::RichText::new(t("Settings")).heading().strong());
         ui.add_space(4.0);
         let mut change: Option<(&'static str, String)> = None;
         let (mut toggle_capture, mut remove_shortcut, mut open_languages) = (false, false, false);
+        let mut ui_language: Option<&'static str> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            egui::Grid::new("settings").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
-                ui.label("Dictation shortcut");
+            ui.label(egui::RichText::new(t("Dictation")).strong());
+            egui::Grid::new("settings").num_columns(2).min_col_width(LABEL_COLUMN).spacing([24.0, 12.0]).show(ui, |ui| {
+                ui.label(t("Dictation shortcut"));
                 ui.horizontal(|ui| {
                     let text = if self.capturing {
-                        "Press the shortcut…   (Esc cancels)".to_string()
+                        t("Press the shortcut…   (Esc cancels)").to_string()
                     } else {
-                        self.shortcut.as_ref().map(|combo| combo.to_string()).unwrap_or_else(|| "None — click to set".into())
+                        self.shortcut.as_ref().map(|combo| combo.to_string()).unwrap_or_else(|| t("None — click to set").into())
                     };
                     let field = egui::Button::new(text).selected(self.capturing).min_size(egui::vec2(260.0, 30.0));
                     if ui.add_enabled(shortcut::supported(), field).clicked() {
                         toggle_capture = true;
                     }
                     let removable = self.shortcut.is_some() && !self.capturing;
-                    if ui.add_enabled(removable, egui::Button::new("Remove")).clicked() {
+                    if ui.add_enabled(removable, egui::Button::new(t("Remove"))).clicked() {
                         remove_shortcut = true;
                     }
                 });
@@ -665,11 +666,11 @@ impl App {
                 let note = if !self.shortcut_note.is_empty() {
                     self.shortcut_note.clone()
                 } else if !shortcut::supported() {
-                    "On this desktop, bind `ostt toggle` in the keyboard settings.".into()
+                    t("On this desktop, bind `ostt toggle` in the keyboard settings.").into()
                 } else if self.shortcut.is_none() {
-                    "Without a shortcut, dictation starts from the tray icon.".into()
+                    t("Without a shortcut, dictation starts from the tray icon.").into()
                 } else {
-                    "Press it once to start dictating and again to finish.".into()
+                    t("Press it once to start dictating and again to finish.").into()
                 };
                 ui.vertical(|ui| {
                     ui.set_max_width(520.0);
@@ -677,31 +678,31 @@ impl App {
                 });
                 ui.end_row();
 
-                ui.label("Language");
+                ui.label(t("Spoken languages"));
                 ui.horizontal(|ui| {
                     let chosen = self.chosen_languages();
                     let summary = if chosen.is_empty() {
-                        "Automatic".to_string()
+                        t("Automatic").to_string()
                     } else {
                         chosen.iter().map(|code| language_name(code)).collect::<Vec<_>>().join(", ")
                     };
                     if ui.add(egui::Button::new(summary).min_size(egui::vec2(260.0, 30.0))).clicked() {
                         open_languages = true;
                     }
-                    ui.label(egui::RichText::new("click to choose").weak());
+                    ui.label(egui::RichText::new(t("click to choose")).weak());
                 });
                 ui.end_row();
 
-                ui.label("Compute device");
+                ui.label(t("Compute device"));
                 let device = self.config.get("device");
                 let shown = self
                     .devices
                     .iter()
                     .find(|(name, _)| name.eq_ignore_ascii_case(&device))
                     .map(|(name, description)| format!("{name} — {description}"))
-                    .unwrap_or_else(|| "Automatic (integrated GPU first)".into());
+                    .unwrap_or_else(|| t("Automatic (integrated GPU first)").into());
                 egui::ComboBox::from_id_salt("device").width(380.0).selected_text(shown).show_ui(ui, |ui| {
-                    if ui.selectable_label(device == "auto", "Automatic (integrated GPU first)").clicked() {
+                    if ui.selectable_label(device == "auto", t("Automatic (integrated GPU first)")).clicked() {
                         change = Some(("device", "auto".into()));
                     }
                     for (name, description) in &self.devices {
@@ -712,11 +713,11 @@ impl App {
                 });
                 ui.end_row();
 
-                ui.label("Microphone");
+                ui.label(t("Microphone"));
                 let source = self.config.get("source");
-                let shown = if source.is_empty() { "System default".to_string() } else { source.clone() };
+                let shown = if source.is_empty() { t("System default").to_string() } else { source.clone() };
                 egui::ComboBox::from_id_salt("source").width(380.0).selected_text(shown).show_ui(ui, |ui| {
-                    if ui.selectable_label(source.is_empty(), "System default").clicked() {
+                    if ui.selectable_label(source.is_empty(), t("System default")).clicked() {
                         change = Some(("source", String::new()));
                     }
                     for name in &self.sources {
@@ -727,7 +728,7 @@ impl App {
                 });
                 ui.end_row();
 
-                ui.label("Insert text by");
+                ui.label(t("Insert text by"));
                 let inject = self.config.get("inject");
                 let options = [
                     ("type", "Typing into the focused window"),
@@ -735,36 +736,25 @@ impl App {
                     ("copy", "Clipboard only"),
                 ];
                 let shown = options.iter().find(|(key, _)| *key == inject).map(|(_, label)| *label).unwrap_or("Typing into the focused window");
+                let shown = t(shown);
                 egui::ComboBox::from_id_salt("inject").width(380.0).selected_text(shown).show_ui(ui, |ui| {
                     for (key, label) in options {
-                        if ui.selectable_label(inject == key, label).clicked() {
+                        if ui.selectable_label(inject == key, t(label)).clicked() {
                             change = Some(("inject", key.into()));
                         }
                     }
                 });
                 ui.end_row();
 
-                ui.label("Stop after silence");
+                ui.label(t("Stop after silence"));
                 let auto_stop = self.config.number("auto_stop_ms");
                 let options = [(0u64, "Off — I press the shortcut again"), (2000, "2 seconds"), (3000, "3 seconds"), (5000, "5 seconds")];
                 let shown = options.iter().find(|(value, _)| *value == auto_stop).map(|(_, label)| *label).unwrap_or("2 seconds");
+                let shown = t(shown);
                 egui::ComboBox::from_id_salt("auto_stop").width(380.0).selected_text(shown).show_ui(ui, |ui| {
                     for (value, label) in options {
-                        if ui.selectable_label(auto_stop == value, label).clicked() {
+                        if ui.selectable_label(auto_stop == value, t(label)).clicked() {
                             change = Some(("auto_stop_ms", value.to_string()));
-                        }
-                    }
-                });
-                ui.end_row();
-
-                ui.label("Notifications");
-                let notify = self.config.get("notify");
-                let options = [("all", "Recording, result and errors"), ("errors", "Errors only"), ("off", "None")];
-                let shown = options.iter().find(|(key, _)| *key == notify).map(|(_, label)| *label).unwrap_or("Recording, result and errors");
-                egui::ComboBox::from_id_salt("notify").width(380.0).selected_text(shown).show_ui(ui, |ui| {
-                    for (key, label) in options {
-                        if ui.selectable_label(notify == key, label).clicked() {
-                            change = Some(("notify", key.into()));
                         }
                     }
                 });
@@ -772,21 +762,77 @@ impl App {
 
                 ui.label("");
                 let mut append = self.config.flag("append_space");
-                if ui.checkbox(&mut append, "Add a space after inserted text").changed() {
+                if ui.checkbox(&mut append, t("Add a space after inserted text")).changed() {
                     change = Some(("append_space", append.to_string()));
                 }
                 ui.end_row();
 
                 ui.label("");
                 let mut translate = self.config.flag("translate");
-                if ui.checkbox(&mut translate, "Translate speech to English (Whisper models)").changed() {
+                if ui.checkbox(&mut translate, t("Translate speech to English (Whisper models)")).changed() {
                     change = Some(("translate", translate.to_string()));
                 }
                 ui.end_row();
             });
+
             ui.add_space(10.0);
-            ui.label(egui::RichText::new(format!("Settings file: {}", config::config_path().display())).weak());
+            ui.separator();
+            ui.label(egui::RichText::new(t("Application")).strong());
+            egui::Grid::new("application").num_columns(2).min_col_width(LABEL_COLUMN).spacing([24.0, 12.0]).show(ui, |ui| {
+                ui.label(t("Application language"));
+                let chosen = self.config.get("ui_language");
+                let shown = i18n::CHOICES.iter().find(|(key, _)| *key == chosen).map(|(_, label)| *label).unwrap_or(i18n::CHOICES[0].1);
+                egui::ComboBox::from_id_salt("ui_language").width(380.0).selected_text(t(shown)).show_ui(ui, |ui| {
+                    for (key, label) in i18n::CHOICES {
+                        if ui.selectable_label(chosen == *key, t(label)).clicked() {
+                            ui_language = Some(key);
+                        }
+                    }
+                });
+                ui.end_row();
+
+                ui.label("");
+                ui.vertical(|ui| {
+                    ui.set_max_width(520.0);
+                    let note = t("The language of this window, the tray menu and notifications. Spoken languages are set above.");
+                    ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
+                });
+                ui.end_row();
+
+                ui.label(t("Startup"));
+                if ui.checkbox(&mut self.autostart, t("Start the service when I log in")).changed() {
+                    let wanted = self.autostart;
+                    if !systemctl(&[if wanted { "enable" } else { "disable" }, "ostt.service"]) {
+                        self.autostart = !wanted;
+                        self.notice = t("Could not change the login setting — run ./install.sh first.").into();
+                    }
+                }
+                ui.end_row();
+
+                ui.label(t("Notifications"));
+                let notify = self.config.get("notify");
+                let options = [("all", "Recording, result and errors"), ("errors", "Errors only"), ("off", "None")];
+                let shown = options.iter().find(|(key, _)| *key == notify).map(|(_, label)| *label).unwrap_or("Recording, result and errors");
+                let shown = t(shown);
+                egui::ComboBox::from_id_salt("notify").width(380.0).selected_text(shown).show_ui(ui, |ui| {
+                    for (key, label) in options {
+                        if ui.selectable_label(notify == key, t(label)).clicked() {
+                            change = Some(("notify", key.into()));
+                        }
+                    }
+                });
+                ui.end_row();
+            });
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new(format!("{}: {}", t("Settings file"), config::config_path().display())).weak());
         });
+        if let Some(key) = ui_language {
+            self.set("ui_language", key);
+            i18n::init();
+            // The service owns the tray menu and the notifications.
+            let _ = crate::daemon::request("reload-ui");
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(t("Offline speech to text").into()));
+        }
         if let Some((key, value)) = change {
             self.set(key, &value);
         }
@@ -870,7 +916,7 @@ impl App {
             return;
         }
         let Some(name) = shortcut::xkb_key(key.name()) else {
-            self.shortcut_note = format!("{} cannot be used in a shortcut. Try another key.", key.name());
+            self.shortcut_note = tf("{key} cannot be used in a shortcut. Try another key.", &[("key", key.name())]);
             return;
         };
         let combo = Combo { superkey: modifiers.mac_cmd, ctrl: modifiers.ctrl, alt: modifiers.alt, shift: modifiers.shift, key: name };
@@ -878,7 +924,7 @@ impl App {
             Ok(()) => {
                 self.capturing = false;
                 self.shortcut = shortcut::current();
-                self.shortcut_note = format!("{combo} now starts and finishes dictation.");
+                self.shortcut_note = tf("{combo} now starts and finishes dictation.", &[("combo", &combo.to_string())]);
             }
             // Stay listening, so another combination can be pressed straight away.
             Err(reason) => self.shortcut_note = reason,
@@ -904,7 +950,7 @@ impl App {
                 // The download was started by "Download detector and apply": finish the job.
                 apply = self.detector_apply && dialog.selected.len() >= 2;
             } else {
-                self.detector_error = "The download did not finish. Check the internet connection and try again.".into();
+                self.detector_error = t("The download did not finish. Check the internet connection and try again.").into();
             }
             self.detector_apply = false;
         }
@@ -917,10 +963,10 @@ impl App {
             && !LANGS_ACTED.swap(true, std::sync::atomic::Ordering::Relaxed);
         let response = egui::Modal::new(egui::Id::new("languages")).show(ctx, |ui| {
             ui.set_width(430.0);
-            ui.label(egui::RichText::new("Languages").heading().strong());
-            let scope = if dialog.from_model { "Languages the loaded model supports." } else { "All known languages; the model may not support each one." };
-            ui.label(egui::RichText::new(format!("Tick the languages you dictate in. {scope}")).weak());
-            ui.add(egui::TextEdit::singleline(&mut dialog.search).hint_text("Search").desired_width(f32::INFINITY));
+            ui.label(egui::RichText::new(t("Languages")).heading().strong());
+            let scope = if dialog.from_model { t("Languages the loaded model supports.") } else { t("All known languages; the model may not support each one.") };
+            ui.label(egui::RichText::new(format!("{} {scope}", t("Tick the languages you dictate in."))).weak());
+            ui.add(egui::TextEdit::singleline(&mut dialog.search).hint_text(t("Search")).desired_width(f32::INFINITY));
             let needle = dialog.search.trim().to_lowercase();
             egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, false]).show(ui, |ui| {
                 let mut shown = 0;
@@ -942,52 +988,52 @@ impl App {
                     }
                 }
                 if shown == 0 {
-                    ui.label(egui::RichText::new("No language matches the search.").weak());
+                    ui.label(egui::RichText::new(t("No language matches the search.")).weak());
                 }
             });
             ui.separator();
             let names = dialog.selected.iter().map(|code| language_name(code)).collect::<Vec<_>>().join(", ");
             let summary = match dialog.selected.len() {
-                0 => "Nothing ticked: the model decides the language itself.".to_string(),
-                1 => format!("Recognition is fixed to {names}."),
-                _ => format!("Each recording is matched to one of: {names}."),
+                0 => t("Nothing ticked: the model decides the language itself.").to_string(),
+                1 => tf("Recognition is fixed to {names}.", &[("names", &names)]),
+                _ => tf("Each recording is matched to one of: {names}.", &[("names", &names)]),
             };
             ui.label(summary);
             let amber = egui::Color32::from_rgb(230, 160, 40);
             if dialog.selected.is_empty() && active.starts_with("canary") {
-                ui.colored_label(amber, "Canary needs a language; without one it may translate into English.");
+                ui.colored_label(amber, t("Canary needs a language; without one it may translate into English."));
             }
             if dialog.selected.len() >= 2 && ignores_list {
-                ui.colored_label(amber, "Parakeet picks the language itself and ignores this list.");
+                ui.colored_label(amber, t("Parakeet picks the language itself and ignores this list."));
             }
             if needs_detector {
                 egui::Frame::group(ui.style()).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(egui::RichText::new("Language detector needed").strong().color(amber));
-                    ui.label(format!(
-                        "With several languages, a small detector picks the right one for each recording. \
-                         It is a one-time {detector_size} download and works offline afterwards."
+                    ui.label(egui::RichText::new(t("Language detector needed")).strong().color(amber));
+                    ui.label(tf(
+                        "With several languages, a small detector picks the right one for each recording. It is a one-time {size} download and works offline afterwards.",
+                        &[("size", &detector_size)],
                     ));
                     if downloading {
                         let done = std::fs::metadata(&detector_part)
                             .map(|meta| meta.len() as f32 / catalog::LANGUAGE_ID.bytes as f32)
                             .unwrap_or(0.0);
                         ui.add(egui::ProgressBar::new(done.min(1.0)).show_percentage());
-                        ui.label(egui::RichText::new("Downloading — your languages are applied when it finishes.").weak());
+                        ui.label(egui::RichText::new(t("Downloading — your languages are applied when it finishes.")).weak());
                     } else if !self.detector_error.is_empty() {
                         ui.colored_label(egui::Color32::from_rgb(220, 60, 60), &self.detector_error);
                     }
                 });
             }
             if dialog.selected.len() >= crate::language_selection::MAX_ALLOWED {
-                ui.label(egui::RichText::new("Eight languages is the limit.").weak());
+                ui.label(egui::RichText::new(t("Eight languages is the limit.")).weak());
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let primary = match (needs_detector, self.detector_error.is_empty()) {
-                    (false, _) => "Apply",
-                    (true, true) => "Download detector and apply",
-                    (true, false) => "Try again",
+                    (false, _) => t("Apply"),
+                    (true, true) => t("Download detector and apply"),
+                    (true, false) => t("Try again"),
                 };
                 if ui.add_enabled(!downloading, egui::Button::new(primary)).clicked() || act_hook {
                     if needs_detector {
@@ -1004,16 +1050,16 @@ impl App {
                         });
                         self.detector_apply = self.detector.is_some();
                         if self.detector.is_none() {
-                            self.detector_error = "Could not start the download.".into();
+                            self.detector_error = t("Could not start the download.").into();
                         }
                     } else {
                         apply = true;
                     }
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(t("Cancel")).clicked() {
                     close = true;
                 }
-                if ui.add_enabled(!dialog.selected.is_empty() && !downloading, egui::Button::new("Untick all")).clicked() {
+                if ui.add_enabled(!dialog.selected.is_empty() && !downloading, egui::Button::new(t("Untick all"))).clicked() {
                     dialog.selected.clear();
                 }
             });
@@ -1058,9 +1104,9 @@ fn save_checked(path: &std::path::Path, text: &str, valid: impl Fn(&std::path::P
         let _ = std::fs::create_dir_all(parent);
     }
     match std::fs::write(path, text) {
-        Err(error) => format!("Could not save: {error}"),
-        Ok(()) if valid(path, text) => "Saved.".into(),
-        Ok(()) => "Saved, but not in effect: a line is too long, repeated or malformed.".into(),
+        Err(error) => tf("Could not save: {error}", &[("error", &error.to_string())]),
+        Ok(()) if valid(path, text) => t("Saved.").into(),
+        Ok(()) => t("Saved, but not in effect: a line is too long, repeated or malformed.").into(),
     }
 }
 
@@ -1108,7 +1154,7 @@ impl eframe::App for App {
             ui.add_space(10.0);
             ui.label(egui::RichText::new("OSTT").heading().strong());
         ui.add_space(4.0);
-            ui.label(egui::RichText::new("Offline speech to text").weak().small());
+            ui.label(egui::RichText::new(t("Offline speech to text")).weak().small());
             ui.add_space(12.0);
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
                 for (page, label) in [
@@ -1118,7 +1164,7 @@ impl eframe::App for App {
                     (Page::Settings, "Settings"),
                 ] {
                     let selected = self.page == page;
-                    if ui.add(egui::Button::selectable(selected, label).min_size(egui::vec2(0.0, 32.0))).clicked() {
+                    if ui.add(egui::Button::selectable(selected, t(label)).min_size(egui::vec2(0.0, 32.0))).clicked() {
                         self.page = page;
                         self.notice.clear();
                     }
@@ -1129,7 +1175,7 @@ impl eframe::App for App {
             egui::Panel::bottom("notice").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.colored_label(egui::Color32::from_rgb(220, 60, 60), &self.notice);
-                    if ui.small_button("Dismiss").clicked() {
+                    if ui.small_button(t("Dismiss")).clicked() {
                         self.notice.clear();
                     }
                 });
@@ -1194,15 +1240,16 @@ impl eframe::App for App {
 fn languages_line(langs: &str, translating: bool) -> Option<String> {
     let mut line = match langs {
         "" => return None,
-        "auto" => "Language: automatic — the model decides".to_string(),
+        "auto" => format!("{}: {}", t("Language"), t("automatic — the model decides")),
         codes => {
             let names: Vec<String> = codes.split(',').map(language_name).collect();
-            let word = if names.len() == 1 { "Language" } else { "Languages" };
+            let word = if names.len() == 1 { t("Language") } else { t("Languages") };
             format!("{word}: {}", names.join(", "))
         }
     };
     if translating {
-        line.push_str("  ·  translated to English");
+        line.push_str("  ·  ");
+        line.push_str(t("translated to English"));
     }
     Some(line)
 }
@@ -1216,7 +1263,7 @@ fn transcript_box(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
             .desired_rows(9)
             .desired_width(f32::INFINITY)
             .margin(egui::Margin::symmetric(10, 8))
-            .hint_text("The transcript appears here."),
+            .hint_text(t("The transcript appears here.")),
     )
 }
 
@@ -1283,11 +1330,12 @@ pub fn spawn_window() {
 
 pub fn run() -> Result<(), String> {
     crate::inject::ensure_session_env();
+    i18n::init();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Offline speech to text")
+            .with_title(t("Offline speech to text"))
             .with_app_id("ostt")
-            .with_inner_size([940.0, 660.0])
+            .with_inner_size([940.0, 780.0])
             .with_min_inner_size([780.0, 520.0]),
         ..Default::default()
     };

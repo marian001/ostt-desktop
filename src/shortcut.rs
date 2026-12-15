@@ -6,6 +6,8 @@
 
 use std::path::PathBuf;
 
+use crate::i18n::{t, tf};
+
 const SYSTEM_DEFAULTS: &str = "/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults";
 const DESCRIPTION: &str = "Offline speech to text: dictation";
 
@@ -158,27 +160,28 @@ fn application_meaning(combo: &Combo) -> Option<&'static str> {
 pub fn check(combo: &Combo, taken: &[(Combo, String)]) -> Result<(), String> {
     if combo.ctrl && combo.alt && !combo.superkey {
         if matches!(combo.key.as_str(), "Delete" | "BackSpace") {
-            return Err(format!("{combo} is reserved by the system."));
+            return Err(tf("{combo} is reserved by the system.", &[("combo", &combo.to_string())]));
         }
         if combo.function_key().is_some_and(|number| number <= 12) {
-            return Err(format!("{combo} switches to a text console."));
+            return Err(tf("{combo} switches to a text console.", &[("combo", &combo.to_string())]));
         }
     }
     if let Some((_, action)) = taken.iter().find(|(other, _)| other.same_keys(combo)) {
-        return Err(format!("{combo} is already a desktop shortcut ({action})."));
+        return Err(tf("{combo} is already a desktop shortcut ({action}).", &[("combo", &combo.to_string()), ("action", action)]));
     }
     let global = combo.superkey || (combo.ctrl && combo.alt) || combo.function_key().is_some_and(|number| number >= 13);
     if global {
         return Ok(());
     }
-    const ADVICE: &str = "Add Super, or use Ctrl+Alt.";
+    let advice = t("Add Super, or use Ctrl+Alt.");
+    let name = combo.to_string();
     if let Some(meaning) = application_meaning(combo) {
-        return Err(format!("{combo} is used by applications ({meaning}). {ADVICE}"));
+        return Err(tf("{combo} is used by applications ({meaning}). {advice}", &[("combo", &name), ("meaning", t(meaning)), ("advice", advice)]));
     }
     if !combo.ctrl && !combo.alt {
-        return Err(format!("{combo} would fire while typing. {ADVICE}"));
+        return Err(tf("{combo} would fire while typing. {advice}", &[("combo", &name), ("advice", advice)]));
     }
-    Err(format!("{combo} is left to applications (menus, editing, tabs). {ADVICE}"))
+    Err(tf("{combo} is left to applications (menus, editing, tabs). {advice}", &[("combo", &name), ("advice", advice)]))
 }
 
 /// Splits the body of a COSMIC shortcut file into its top-level `(binding): Action` entries.

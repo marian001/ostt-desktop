@@ -16,6 +16,7 @@ pub const KEYS: &[(&str, &str, &str)] = &[
     ("auto_stop_ms", "0", "stop after this much silence: 0 (off), 2000, 3000 or 5000"),
     ("source", "", "PipeWire capture target; empty = default microphone; NAME.monitor = a sink"),
     ("notify", "all", "all | errors | off"),
+    ("ui_language", "system", "language of the application itself: system | en | sk"),
 ];
 
 fn home() -> PathBuf {

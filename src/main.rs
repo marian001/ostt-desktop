@@ -39,6 +39,7 @@ mod daemon;
 mod download;
 mod engine;
 mod gui;
+mod i18n;
 mod inject;
 mod shortcut;
 mod tray;

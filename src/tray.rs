@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::daemon::Daemon;
+use crate::i18n::t;
 
 pub struct OsttTray {
     daemon: Arc<Daemon>,
@@ -27,7 +28,7 @@ impl ksni::Tray for OsttTray {
     }
 
     fn title(&self) -> String {
-        format!("OSTT — {}", self.status)
+        format!("OSTT — {}", t(self.status))
     }
 
     fn icon_name(&self) -> String {
@@ -42,7 +43,7 @@ impl ksni::Tray for OsttTray {
 
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
-            title: format!("Offline speech to text — {}", self.status),
+            title: format!("{} — {}", t("Offline speech to text"), t(self.status)),
             description: self.detail.clone(),
             ..Default::default()
         }
@@ -57,40 +58,40 @@ impl ksni::Tray for OsttTray {
         let recording = self.status == "recording";
         vec![
             StandardItem {
-                label: if recording { "Finish dictation".into() } else { "Start dictation".into() },
+                label: if recording { t("Finish dictation").into() } else { t("Start dictation").into() },
                 enabled: self.status != "transcribing",
                 activate: Box::new(|tray: &mut Self| tray.act(|daemon| daemon.toggle())),
                 ..Default::default()
             }
             .into(),
             StandardItem {
-                label: "Discard recording".into(),
+                label: t("Discard recording").into(),
                 enabled: recording,
                 activate: Box::new(|tray: &mut Self| tray.act(|daemon| daemon.cancel())),
                 ..Default::default()
             }
             .into(),
             StandardItem {
-                label: "Copy last transcript".into(),
+                label: t("Copy last transcript").into(),
                 activate: Box::new(|tray: &mut Self| tray.act(|daemon| daemon.copy_last())),
                 ..Default::default()
             }
             .into(),
             ksni::MenuItem::Separator,
             StandardItem {
-                label: if self.detail.is_empty() { self.status.to_string() } else { self.detail.clone() },
+                label: if self.detail.is_empty() { t(self.status).to_string() } else { self.detail.clone() },
                 enabled: false,
                 ..Default::default()
             }
             .into(),
             StandardItem {
-                label: "Settings…".into(),
+                label: t("Settings…").into(),
                 activate: Box::new(|_| crate::gui::spawn_window()),
                 ..Default::default()
             }
             .into(),
             StandardItem {
-                label: "Reload model and settings".into(),
+                label: t("Reload model and settings").into(),
                 activate: Box::new(|tray: &mut Self| {
                     tray.act(|daemon| {
                         daemon.load_engine();
@@ -101,7 +102,7 @@ impl ksni::Tray for OsttTray {
             }
             .into(),
             StandardItem {
-                label: "Quit".into(),
+                label: t("Quit").into(),
                 activate: Box::new(|_| {
                     let _ = crate::daemon::request("quit");
                 }),

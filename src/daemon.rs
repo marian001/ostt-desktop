@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::audio_io::{Recorder, SAMPLE_RATE};
 use crate::config::Config;
 use crate::engine::Engine;
+use crate::i18n::t;
 use crate::interactive_endpointing as endpointing;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,7 +139,7 @@ impl Daemon {
             }
             drop(state);
             if let Err(error) = &loaded {
-                crate::inject::notify("OSTT: model not loaded", error, 8000, true);
+                crate::inject::notify(t("OSTT: model not loaded"), error, 8000, true);
             }
             *slot = loaded;
             drop(slot);
@@ -174,7 +175,7 @@ impl Daemon {
         };
         self.refresh_tray();
         if !quiet {
-            self.notify("● Recording", "Press the shortcut again to finish.", 600_000, false);
+            self.notify(t("● Recording"), t("Press the shortcut again to finish."), 600_000, false);
         }
         self.watch(session, config.number("auto_stop_ms") as i32);
         "ok recording".into()
@@ -240,11 +241,11 @@ impl Daemon {
             let quiet = lock(&daemon.state).quiet;
             match outcome {
                 Ok(_) if quiet => {}
-                Ok(Some(how)) => daemon.notify("✓ Dictation", how, 1500, false),
-                Ok(None) => daemon.notify("No speech recognised", "", 2500, false),
+                Ok(Some(how)) => daemon.notify(t("✓ Dictation"), t(how), 1500, false),
+                Ok(None) => daemon.notify(t("No speech recognised"), "", 2500, false),
                 Err(error) => {
                     log(&format!("dictation failed: {error}"));
-                    daemon.notify("Dictation failed", &error, 8000, true);
+                    daemon.notify(t("Dictation failed"), &error, 8000, true);
                 }
             }
         });
@@ -258,7 +259,7 @@ impl Daemon {
         }
         let config = Config::load();
         if !lock(&self.state).quiet {
-            self.notify("… Transcribing", "", 600_000, false);
+            self.notify(t("… Transcribing"), "", 600_000, false);
         }
         let started = Instant::now();
         let audio_seconds = samples.len() as f64 / SAMPLE_RATE as f64;
@@ -306,7 +307,7 @@ impl Daemon {
         };
         drop(recorder);
         self.refresh_tray();
-        self.notify("Recording discarded", "", 1500, false);
+        self.notify(t("Recording discarded"), "", 1500, false);
         "ok idle".into()
     }
 
@@ -376,6 +377,11 @@ impl Daemon {
             "languages" => format!("ok {}", lock(&self.state).languages.join(",")),
             "last" => format!("ok {}", lock(&self.state).last_text.replace('\n', " ")),
             "copy-last" => self.copy_last(),
+            "reload-ui" => {
+                crate::i18n::init();
+                self.refresh_tray();
+                "ok".into()
+            }
             "reload" => {
                 self.load_engine();
                 "ok loading".into()
@@ -408,6 +414,7 @@ pub fn request(command: &str) -> Result<String, String> {
 }
 
 pub fn run() -> Result<(), String> {
+    crate::i18n::init();
     let path = crate::config::socket_path();
     if request("status").is_ok() {
         return Err("ostt is already running".into());
