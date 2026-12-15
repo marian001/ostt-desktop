@@ -27,6 +27,9 @@ struct Service {
     word: String,
     model: String,
     backend: String,
+    /// Language codes the loaded model recognises, `auto`, or empty when not reported.
+    langs: String,
+    translating: bool,
     error: String,
     last: String,
 }
@@ -184,6 +187,10 @@ fn poll(service: Arc<Mutex<Service>>, ctx: egui::Context) {
                     next.model = value.to_string();
                 } else if let Some(value) = part.strip_prefix("backend=") {
                     next.backend = value.to_string();
+                } else if let Some(value) = part.strip_prefix("langs=") {
+                    next.langs = value.to_string();
+                } else if part == "translate=en" {
+                    next.translating = true;
                 }
             }
             if next.word == "idle" {
@@ -312,6 +319,11 @@ impl App {
         });
         if service.running && !service.model.is_empty() {
             ui.label(egui::RichText::new(format!("{}  ·  {}", service.model, service.backend)).weak());
+            if service.word != "loading" {
+                if let Some(line) = languages_line(&service.langs, service.translating) {
+                    ui.label(line);
+                }
+            }
         }
         if !service.error.is_empty() {
             ui.colored_label(egui::Color32::from_rgb(220, 60, 60), &service.error);
@@ -1113,6 +1125,24 @@ impl eframe::App for App {
     }
 }
 
+/// What the loaded model will recognise, for the status block: `sk,en` becomes
+/// "Languages: Slovak, English". Nothing when the service did not report it.
+fn languages_line(langs: &str, translating: bool) -> Option<String> {
+    let mut line = match langs {
+        "" => return None,
+        "auto" => "Language: automatic — the model decides".to_string(),
+        codes => {
+            let names: Vec<String> = codes.split(',').map(language_name).collect();
+            let word = if names.len() == 1 { "Language" } else { "Languages" };
+            format!("{word}: {}", names.join(", "))
+        }
+    };
+    if translating {
+        line.push_str("  ·  translated to English");
+    }
+    Some(line)
+}
+
 /// The transcript field on the Dictation page. It edits the text in place, so corrections
 /// stay until the next transcript arrives and Copy takes the corrected text.
 fn transcript_box(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
@@ -1139,6 +1169,16 @@ mod tests {
                 response.request_focus();
             }
         });
+    }
+
+    #[test]
+    fn status_names_the_recognised_languages() {
+        assert_eq!(languages_line("sk", false).as_deref(), Some("Language: Slovak"));
+        assert_eq!(languages_line("sk,en,cs", false).as_deref(), Some("Languages: Slovak, English, Czech"));
+        assert_eq!(languages_line("auto", false).as_deref(), Some("Language: automatic — the model decides"));
+        assert_eq!(languages_line("de", true).as_deref(), Some("Language: German  ·  translated to English"));
+        // A service that does not report languages shows nothing rather than a guess.
+        assert_eq!(languages_line("", false), None);
     }
 
     #[test]

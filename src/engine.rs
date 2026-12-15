@@ -27,6 +27,21 @@ pub struct EngineOptions {
     pub corrections_path: PathBuf,
 }
 
+/// The languages a loaded model is held to, as the engine will actually use them: the
+/// detector's set for a list, the single hint otherwise, nothing when the model decides.
+fn recognized_languages(policy: ModelLanguagePolicy, hint: Option<&str>, list: &[String]) -> Vec<String> {
+    match policy {
+        ModelLanguagePolicy::Detect => list.to_vec(),
+        ModelLanguagePolicy::EnglishOnly => vec!["en".to_string()],
+        ModelLanguagePolicy::SingleHint | ModelLanguagePolicy::IgnoresList => hint
+            .map(crate::language_selection::parse_allowed)
+            .unwrap_or_default()
+            .into_iter()
+            .take(1)
+            .collect(),
+    }
+}
+
 /// Picks the spoken language among the user's own languages, which plain automatic detection
 /// cannot be told (closely related languages are easily mistaken for each other).
 struct LanguageDetector {
@@ -78,6 +93,10 @@ pub struct Engine {
     pub languages: Vec<String>,
     /// Empty, or a note when a setting cannot do what it says with this model.
     pub note: &'static str,
+    /// Language codes recognition is restricted to; empty when the model decides by itself.
+    pub recognizing: Vec<String>,
+    /// The text comes out in English whatever is spoken.
+    pub translating: bool,
     session: tc::Session,
     language: Option<String>,
     requires_language: bool,
@@ -253,9 +272,12 @@ impl Engine {
                 }
             }
         }
+        let recognizing = recognized_languages(language_policy, language.as_deref(), &options.languages);
         let mut engine = Engine {
             model_path: options.model.clone(),
             languages,
+            recognizing,
+            translating: translates_to_english,
             arch: model.arch(),
             backend: model.backend(),
             threads,
@@ -468,5 +490,24 @@ fn append_piece(target: &mut String, piece: &str) {
             target.push(' ');
         }
         target.push_str(piece);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognized_languages_follow_what_the_engine_will_use() {
+        use ModelLanguagePolicy::*;
+        let list = vec!["sk".to_string(), "en".to_string()];
+        assert_eq!(recognized_languages(Detect, None, &list), ["sk", "en"]);
+        assert_eq!(recognized_languages(SingleHint, Some("sk"), &[]), ["sk"]);
+        assert_eq!(recognized_languages(SingleHint, Some("de-DE"), &[]), ["de"]);
+        // No hint: the model decides, so nothing is claimed.
+        assert!(recognized_languages(SingleHint, None, &[]).is_empty());
+        // Parakeet ignores the list; showing it would promise a restriction that is not applied.
+        assert!(recognized_languages(IgnoresList, None, &list).is_empty());
+        assert_eq!(recognized_languages(EnglishOnly, Some("en"), &list), ["en"]);
     }
 }

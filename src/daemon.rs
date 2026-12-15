@@ -33,6 +33,9 @@ struct State {
     model: String,
     backend: String,
     languages: Vec<String>,
+    /// What the loaded model recognises, as a status token: codes, or `auto`.
+    recognizing: String,
+    translating: bool,
 }
 
 pub struct Daemon {
@@ -112,6 +115,9 @@ impl Daemon {
                         .unwrap_or_default();
                     state.backend = engine.backend.clone();
                     state.languages = engine.languages.clone();
+                    state.recognizing =
+                        if engine.recognizing.is_empty() { "auto".into() } else { engine.recognizing.join(",") };
+                    state.translating = engine.translating;
                     state.error = None;
                     log(&format!(
                         "loaded {} ({}) on {} with {} threads in {:.1}s{}",
@@ -124,6 +130,8 @@ impl Daemon {
                     ));
                 }
                 Err(error) => {
+                    state.recognizing.clear();
+                    state.translating = false;
                     state.error = Some(error.clone());
                     log(&format!("model load failed: {error}"));
                 }
@@ -345,6 +353,12 @@ impl Daemon {
         let word = self.status_word();
         let state = lock(&self.state);
         let mut line = format!("{word} model={} backend={}", state.model, state.backend);
+        if !state.recognizing.is_empty() {
+            line.push_str(&format!(" langs={}", state.recognizing));
+        }
+        if state.translating {
+            line.push_str(" translate=en");
+        }
         if let Some(error) = &state.error {
             line.push_str(&format!(" error={error}"));
         }
@@ -422,6 +436,8 @@ pub fn run() -> Result<(), String> {
             model: String::new(),
             backend: String::new(),
             languages: Vec::new(),
+            recognizing: String::new(),
+            translating: false,
         }),
         engine: Mutex::new(Err("model not loaded".into())),
         tray: Mutex::new(None),
