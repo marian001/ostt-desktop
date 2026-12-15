@@ -363,18 +363,13 @@ impl App {
                 Err(error) => self.notice = error,
             }
         }
-        if service.last != self.shown_last {
+        // Only a new transcript replaces the field; a status poll that briefly reports nothing
+        // must not throw away what the user has corrected.
+        if !service.last.is_empty() && service.last != self.shown_last {
             self.shown_last = service.last.clone();
             self.result = service.last.clone();
         }
-        let mut shown = self.result.clone();
-        ui.add(
-            egui::TextEdit::multiline(&mut shown)
-                .desired_rows(9)
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::symmetric(10, 8))
-                .hint_text("The transcript appears here."),
-        );
+        transcript_box(ui, &mut self.result);
         ui.horizontal(|ui| {
             if ui.add_enabled(!self.result.is_empty(), egui::Button::new("Copy")).clicked() {
                 ui.ctx().copy_text(self.result.clone());
@@ -1111,6 +1106,57 @@ impl eframe::App for App {
             }
             ui.ctx().request_repaint();
         }
+    }
+}
+
+/// The transcript field on the Dictation page. It edits the text in place, so corrections
+/// stay until the next transcript arrives and Copy takes the corrected text.
+fn transcript_box(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
+    ui.add(
+        egui::TextEdit::multiline(text)
+            .id_salt("transcript")
+            .desired_rows(9)
+            .desired_width(f32::INFINITY)
+            .margin(egui::Margin::symmetric(10, 8))
+            .hint_text("The transcript appears here."),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs one frame showing only the transcript field, with `events` as input.
+    fn frame(ctx: &egui::Context, text: &mut String, focus: bool, events: Vec<egui::Event>) {
+        let input = egui::RawInput { events, focused: true, ..Default::default() };
+        let _ = ctx.run_ui(input, |ui| {
+            let response = transcript_box(ui, text);
+            if focus {
+                response.request_focus();
+            }
+        });
+    }
+
+    #[test]
+    fn transcript_can_be_edited_and_edits_persist() {
+        let ctx = egui::Context::default();
+        let mut text = String::from("dobry den");
+        frame(&ctx, &mut text, true, vec![]);
+        // Typing lands at the end of the transcript (the cursor starts there on focus).
+        frame(&ctx, &mut text, false, vec![egui::Event::Text(" svet".into())]);
+        assert_eq!(text, "dobry den svet");
+        // Backspace removes a character, and the result survives frames without input.
+        let backspace = egui::Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&ctx, &mut text, false, vec![backspace]);
+        frame(&ctx, &mut text, false, vec![]);
+        frame(&ctx, &mut text, false, vec![]);
+        assert_eq!(text, "dobry den sve");
     }
 }
 
