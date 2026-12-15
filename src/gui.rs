@@ -4,6 +4,7 @@
 //! command line does, so both always agree.
 
 use eframe::egui;
+use egui_phosphor::regular as ph;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -244,6 +245,9 @@ impl App {
                 style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, outline);
             });
         }
+        let mut fonts = egui::FontDefinitions::default();
+        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+        cc.egui_ctx.set_fonts(fonts);
         let service = Arc::new(Mutex::new(Service::default()));
         poll(service.clone(), cc.egui_ctx.clone());
         let config = Config::load();
@@ -350,7 +354,7 @@ impl App {
         ui.add_space(6.0);
         if !service.running {
             ui.label(t("The background service keeps the model loaded and listens for the shortcut."));
-            if ui.button(t("Start service")).clicked() && !systemctl(&["start", "ostt.service"]) {
+            if ui.button(ib(ph::PLAY, t("Start service"))).clicked() && !systemctl(&["start", "ostt.service"]) {
                 self.notice = t("Could not start ostt.service — run ./install.sh first.").into();
             }
         }
@@ -362,21 +366,21 @@ impl App {
         }
 
         ui.separator();
-        ui.label(egui::RichText::new(t("Try it")).strong());
+        section(ui, ph::WAVEFORM, t("Try it"));
         ui.label(egui::RichText::new(t("A test recording shows the text here and types nothing.")).weak());
         let file_busy = lock(&self.file_job).busy;
         ui.horizontal(|ui| {
             let recording = service.word == "recording";
             let ready = service.running && (service.word == "idle" || recording) && !file_busy;
-            let label = if recording { t("Finish and transcribe") } else { t("Start test recording") };
+            let label = if recording { ib(ph::STOP_CIRCLE, t("Finish and transcribe")) } else { ib(ph::RECORD, t("Start test recording")) };
             if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
                 let _ = crate::daemon::request(if recording { "stop" } else { "start-test" });
             }
-            if recording && ui.button(t("Discard")).clicked() {
+            if recording && ui.button(ib(ph::TRASH, t("Discard"))).clicked() {
                 let _ = crate::daemon::request("cancel");
             }
             let idle = service.running && service.word == "idle" && !file_busy;
-            if ui.add_enabled(idle, egui::Button::new(t("Transcribe a file…"))).clicked() {
+            if ui.add_enabled(idle, egui::Button::new(ib(ph::FILE_AUDIO, t("Transcribe a file…")))).clicked() {
                 self.pick_file();
             }
             if file_busy {
@@ -402,16 +406,16 @@ impl App {
             field.request_focus();
         }
         ui.horizontal(|ui| {
-            if ui.add_enabled(!self.result.is_empty(), egui::Button::new(t("Copy"))).clicked() {
+            if ui.add_enabled(!self.result.is_empty(), egui::Button::new(ib(ph::COPY, t("Copy")))).clicked() {
                 ui.ctx().copy_text(self.result.clone());
             }
-            if ui.add_enabled(!self.result.is_empty(), egui::Button::new(t("Clear"))).clicked() {
+            if ui.add_enabled(!self.result.is_empty(), egui::Button::new(ib(ph::ERASER, t("Clear")))).clicked() {
                 self.result.clear();
             }
         });
 
         ui.separator();
-        ui.label(egui::RichText::new(t("Keyboard shortcut")).strong());
+        section(ui, ph::KEYBOARD, t("Keyboard shortcut"));
         ui.horizontal(|ui| {
             match &self.shortcut {
                 Some(combo) => {
@@ -422,7 +426,7 @@ impl App {
                     ui.label(egui::RichText::new(t("None set; dictation starts from the tray icon.")).weak());
                 }
             }
-            if ui.small_button(t("Change…")).clicked() {
+            if ui.small_button(ib(ph::PENCIL_SIMPLE, t("Change…"))).clicked() {
                 self.page = Page::Settings;
             }
         });
@@ -454,7 +458,7 @@ impl App {
     }
 
     fn page_models(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new(t("Speech models")).heading().strong());
+        page_title(ui, ph::CUBE, t("Speech models"));
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(t("Downloads come from huggingface.co/handy-computer and are installed only when size and SHA-256 match."))
@@ -507,7 +511,7 @@ impl App {
                         egui::Label::new(egui::RichText::new(if speaks_slovak(entry.file) { "SK" } else { "" }).weak()),
                     );
                     if is_active {
-                        ui.label(egui::RichText::new(t("✔ In use")).color(egui::Color32::from_rgb(70, 170, 90)));
+                        ui.label(egui::RichText::new(ib(ph::CHECK_CIRCLE, t("In use"))).color(egui::Color32::from_rgb(70, 170, 90)));
                     } else if downloading == Some(entry.file) {
                         let done = self
                             .download
@@ -515,24 +519,24 @@ impl App {
                             .and_then(|download| std::fs::metadata(&download.part).ok().map(|m| m.len() as f32 / download.bytes as f32))
                             .unwrap_or(0.0);
                         ui.add(egui::ProgressBar::new(done.min(1.0)).desired_width(150.0).show_percentage());
-                        if ui.button(t("Cancel")).clicked() {
+                        if ui.button(ib(ph::X, t("Cancel"))).clicked() {
                             action = Some(("cancel", entry.file));
                         }
                     } else if installed {
-                        if ui.button(t("Use")).clicked() {
+                        if ui.button(ib(ph::CHECK, t("Use"))).clicked() {
                             action = Some(("use", entry.file));
                         }
                         if self.confirm_remove == Some(entry.file) {
-                            if ui.button(t("Really remove")).clicked() {
+                            if ui.button(ib(ph::WARNING, t("Really remove"))).clicked() {
                                 action = Some(("remove", entry.file));
                             }
-                            if ui.button(t("Keep")).clicked() {
+                            if ui.button(ib(ph::ARROW_U_UP_LEFT, t("Keep"))).clicked() {
                                 action = Some(("keep", entry.file));
                             }
-                        } else if ui.button(t("Remove")).clicked() {
+                        } else if ui.button(ib(ph::TRASH, t("Remove"))).clicked() {
                             action = Some(("ask", entry.file));
                         }
-                    } else if ui.add_enabled(downloading.is_none(), egui::Button::new(t("Download"))).clicked() {
+                    } else if ui.add_enabled(downloading.is_none(), egui::Button::new(ib(ph::DOWNLOAD_SIMPLE, t("Download")))).clicked() {
                         action = Some(("download", entry.file));
                     }
                 });
@@ -585,10 +589,10 @@ impl App {
     }
 
     fn page_dictionary(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new(t("Dictionary")).heading().strong());
+        page_title(ui, ph::BOOK_OPEN_TEXT, t("Dictionary"));
         ui.add_space(4.0);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.label(egui::RichText::new(t("Preferred words")).strong());
+            section(ui, ph::TEXT_AA, t("Preferred words"));
             ui.label(
                 egui::RichText::new(t("One word or phrase per line. A close spelling in the transcript is replaced by yours. Up to 128 entries."))
                     .weak(),
@@ -601,7 +605,7 @@ impl App {
                     .hint_text("Tailscale"),
             );
             ui.horizontal(|ui| {
-                if ui.button(t("Save words")).clicked() {
+                if ui.button(ib(ph::FLOPPY_DISK, t("Save words"))).clicked() {
                     self.terms_note = save_checked(&config::terms_path(), &self.terms, |path, raw| {
                         raw.trim().is_empty() || crate::custom_terms::load_terms(path).is_some()
                     });
@@ -610,7 +614,7 @@ impl App {
             });
 
             ui.add_space(12.0);
-            ui.label(egui::RichText::new(t("Exact corrections")).strong());
+            section(ui, ph::SWAP, t("Exact corrections"));
             ui.label(
                 egui::RichText::new(t("One rule per line: what was heard => what to write. Up to 32 rules; digits must stay the same on both sides."))
                     .weak(),
@@ -623,7 +627,7 @@ impl App {
                     .hint_text("tail scale => Tailscale"),
             );
             ui.horizontal(|ui| {
-                if ui.button(t("Save corrections")).clicked() {
+                if ui.button(ib(ph::FLOPPY_DISK, t("Save corrections"))).clicked() {
                     self.corrections_note = save_checked(&config::corrections_path(), &self.corrections, |_, raw| {
                         raw.trim().is_empty() || crate::personal_corrections::parse(raw).is_ok()
                     });
@@ -636,13 +640,13 @@ impl App {
     }
 
     fn page_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new(t("Settings")).heading().strong());
+        page_title(ui, ph::GEAR, t("Settings"));
         ui.add_space(4.0);
         let mut change: Option<(&'static str, String)> = None;
         let (mut toggle_capture, mut remove_shortcut, mut open_languages) = (false, false, false);
         let mut ui_language: Option<&'static str> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.label(egui::RichText::new(t("Dictation")).strong());
+            section(ui, ph::MICROPHONE, t("Dictation"));
             egui::Grid::new("settings").num_columns(2).min_col_width(LABEL_COLUMN).spacing([24.0, 12.0]).show(ui, |ui| {
                 ui.label(t("Dictation shortcut"));
                 ui.horizontal(|ui| {
@@ -656,7 +660,7 @@ impl App {
                         toggle_capture = true;
                     }
                     let removable = self.shortcut.is_some() && !self.capturing;
-                    if ui.add_enabled(removable, egui::Button::new(t("Remove"))).clicked() {
+                    if ui.add_enabled(removable, egui::Button::new(ib(ph::TRASH, t("Remove")))).clicked() {
                         remove_shortcut = true;
                     }
                 });
@@ -777,7 +781,7 @@ impl App {
 
             ui.add_space(10.0);
             ui.separator();
-            ui.label(egui::RichText::new(t("Application")).strong());
+            section(ui, ph::SLIDERS_HORIZONTAL, t("Application"));
             egui::Grid::new("application").num_columns(2).min_col_width(LABEL_COLUMN).spacing([24.0, 12.0]).show(ui, |ui| {
                 ui.label(t("Application language"));
                 let chosen = self.config.get("ui_language");
@@ -963,7 +967,7 @@ impl App {
             && !LANGS_ACTED.swap(true, std::sync::atomic::Ordering::Relaxed);
         let response = egui::Modal::new(egui::Id::new("languages")).show(ctx, |ui| {
             ui.set_width(430.0);
-            ui.label(egui::RichText::new(t("Languages")).heading().strong());
+            page_title(ui, ph::TRANSLATE, t("Languages"));
             let scope = if dialog.from_model { t("Languages the loaded model supports.") } else { t("All known languages; the model may not support each one.") };
             ui.label(egui::RichText::new(format!("{} {scope}", t("Tick the languages you dictate in."))).weak());
             ui.add(egui::TextEdit::singleline(&mut dialog.search).hint_text(t("Search")).desired_width(f32::INFINITY));
@@ -1031,9 +1035,9 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let primary = match (needs_detector, self.detector_error.is_empty()) {
-                    (false, _) => t("Apply"),
-                    (true, true) => t("Download detector and apply"),
-                    (true, false) => t("Try again"),
+                    (false, _) => ib(ph::CHECK, t("Apply")),
+                    (true, true) => ib(ph::DOWNLOAD_SIMPLE, t("Download detector and apply")),
+                    (true, false) => ib(ph::ARROW_CLOCKWISE, t("Try again")),
                 };
                 if ui.add_enabled(!downloading, egui::Button::new(primary)).clicked() || act_hook {
                     if needs_detector {
@@ -1056,10 +1060,10 @@ impl App {
                         apply = true;
                     }
                 }
-                if ui.button(t("Cancel")).clicked() {
+                if ui.button(ib(ph::X, t("Cancel"))).clicked() {
                     close = true;
                 }
-                if ui.add_enabled(!dialog.selected.is_empty() && !downloading, egui::Button::new(t("Untick all"))).clicked() {
+                if ui.add_enabled(!dialog.selected.is_empty() && !downloading, egui::Button::new(ib(ph::SQUARE, t("Untick all")))).clicked() {
                     dialog.selected.clear();
                 }
             });
@@ -1151,20 +1155,25 @@ impl eframe::App for App {
         }
         let service = lock(&self.service).clone();
         egui::Panel::left("nav").resizable(false).exact_size(170.0).show(ui, |ui| {
-            ui.add_space(10.0);
-            ui.label(egui::RichText::new("OSTT").heading().strong());
-        ui.add_space(4.0);
-            ui.label(egui::RichText::new(t("Offline speech to text")).weak().small());
             ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                logo(ui, 40.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(egui::RichText::new("OSTT").size(21.0).strong());
+                    ui.label(egui::RichText::new(t("Offline speech to text")).weak().size(10.5));
+                });
+            });
+            ui.add_space(14.0);
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
-                for (page, label) in [
-                    (Page::Dictation, "Dictation"),
-                    (Page::Models, "Models"),
-                    (Page::Dictionary, "Dictionary"),
-                    (Page::Settings, "Settings"),
+                for (page, icon, label) in [
+                    (Page::Dictation, ph::MICROPHONE, "Dictation"),
+                    (Page::Models, ph::CUBE, "Models"),
+                    (Page::Dictionary, ph::BOOK_OPEN_TEXT, "Dictionary"),
+                    (Page::Settings, ph::GEAR, "Settings"),
                 ] {
                     let selected = self.page == page;
-                    if ui.add(egui::Button::selectable(selected, t(label)).min_size(egui::vec2(0.0, 32.0))).clicked() {
+                    if ui.add(egui::Button::selectable(selected, ib(icon, t(label))).min_size(egui::vec2(0.0, 34.0))).clicked() {
                         self.page = page;
                         self.notice.clear();
                     }
@@ -1175,7 +1184,7 @@ impl eframe::App for App {
             egui::Panel::bottom("notice").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.colored_label(egui::Color32::from_rgb(220, 60, 60), &self.notice);
-                    if ui.small_button(t("Dismiss")).clicked() {
+                    if ui.small_button(ib(ph::X, t("Dismiss"))).clicked() {
                         self.notice.clear();
                     }
                 });
@@ -1233,6 +1242,56 @@ impl eframe::App for App {
             ui.ctx().request_repaint();
         }
     }
+}
+
+/// The application colour: the logo and the icons beside headings.
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(58, 130, 246);
+
+/// A button or menu label with its icon in front.
+fn ib(icon: &str, text: &str) -> String {
+    format!("{icon}  {text}")
+}
+
+/// A section heading inside a page.
+fn section(ui: &mut egui::Ui, icon: &str, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        ui.label(egui::RichText::new(icon).size(17.0).color(ACCENT));
+        ui.label(egui::RichText::new(text).strong());
+    });
+}
+
+/// The heading at the top of a page or dialog.
+fn page_title(ui: &mut egui::Ui, icon: &str, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 9.0;
+        ui.label(egui::RichText::new(icon).size(24.0).color(ACCENT));
+        ui.label(egui::RichText::new(text).heading().strong());
+    });
+}
+
+/// The application mark: a white microphone on a rounded accent tile.
+fn logo(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    let unit = size / 40.0;
+    let white = egui::Color32::WHITE;
+    let at = |x: f32, y: f32| rect.min + egui::vec2(x * unit, y * unit);
+    painter.rect_filled(rect, 10.0 * unit, ACCENT);
+    // Capsule.
+    painter.rect_filled(egui::Rect::from_min_max(at(15.5, 8.0), at(24.5, 23.0)), 4.5 * unit, white);
+    // Cradle: the lower half of a circle around the capsule.
+    let stroke = egui::Stroke::new(2.2 * unit, white);
+    let cradle: Vec<egui::Pos2> = (0..=16)
+        .map(|step| {
+            let angle = std::f32::consts::PI * step as f32 / 16.0;
+            at(20.0 - 8.0 * angle.cos(), 19.5 + 8.0 * angle.sin())
+        })
+        .collect();
+    painter.add(egui::Shape::line(cradle, stroke));
+    // Stem and foot.
+    painter.line_segment([at(20.0, 27.5), at(20.0, 32.0)], stroke);
+    painter.line_segment([at(15.0, 32.0), at(25.0, 32.0)], stroke);
 }
 
 /// What the loaded model will recognise, for the status block: `sk,en` becomes

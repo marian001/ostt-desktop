@@ -84,6 +84,9 @@ On other desktops, bind `ostt toggle` in the desktop's keyboard settings.
 `patches/egui-winit` is [egui-winit](https://github.com/emilk/egui) 0.35.0 (MIT OR Apache-2.0)
 with one line changed: upstream drops the Super modifier on Linux, and the shortcut field needs it.
 
+Icons in the window come from the [Phosphor](https://phosphoricons.com) icon font (MIT) through the
+`egui-phosphor` crate; the logo is drawn in code.
+
 ## Not ported
 
 Live subtitles, language-detector setup beyond `ostt download langid`,

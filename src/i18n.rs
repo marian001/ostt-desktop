@@ -143,7 +143,7 @@ const SLOVAK_TEXTS: &[(&str, &str)] = &[
     ("Speech models", "Modely reči"),
     ("Downloads come from huggingface.co/handy-computer and are installed only when size and SHA-256 match.", "Modely sa sťahujú z huggingface.co/handy-computer a nainštalujú sa, len ak sedí veľkosť aj SHA-256."),
     ("Download of {file} failed; press Download again to resume.", "Sťahovanie súboru {file} zlyhalo; stlačte Stiahnuť znova a bude pokračovať."),
-    ("✔ In use", "✔ Používa sa"),
+    ("In use", "Používa sa"),
     ("Cancel", "Zrušiť"),
     ("Use", "Použiť"),
     ("Really remove", "Naozaj odstrániť"),
