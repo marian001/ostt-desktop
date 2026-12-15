@@ -28,7 +28,7 @@ builds published at https://huggingface.co/handy-computer and carry their own li
 
 ## Status
 
-v0.1, developed and tested on one machine: Pop!_OS 24.04 with the COSMIC desktop (Wayland),
+v0.2, developed and tested on one machine: Pop!_OS 24.04 with the COSMIC desktop (Wayland),
 x86_64. Typing uses `wtype`, so it needs a Wayland compositor that supports virtual keyboards.
 The shortcut field writes COSMIC's configuration; on other desktops bind `ostt toggle` yourself.
 
@@ -49,10 +49,24 @@ Files other than 16 kHz mono WAV need `ffmpeg` or `gst-launch-1.0`.
     systemctl --user start ostt   # or: ostt daemon
     ostt shortcut set Super+Alt+D # or pick it in the settings window; `ostt shortcut clear` removes it
 
-The tray icon shows the state; clicking it does the same as `ostt toggle`.
-`ostt gui` (or "Offline Speech to Text" in the app launcher, or Settings… in the tray menu) opens
-the settings window: a test dictation, file transcription, models, dictionary and settings.
-`ostt help` lists every command, `ostt config` every setting.
+The tray icon shows the state; clicking it does the same as `ostt toggle`. Its menu has
+"Open application" and "Settings…".
+`ostt gui` (or "Offline Speech to Text" in the app launcher) opens the window: a test dictation,
+file transcription, models, dictionary and settings. `ostt gui settings` opens it on a given page;
+a window that is already open is reused. `ostt help` lists every command, `ostt config` every setting.
+
+The Dictation page shows the loaded model and the languages it will recognise. Its transcript
+field can be edited, and each test recording or transcribed file is added to what is there.
+
+![Settings page, light appearance](docs/settings.png)
+
+Settings has two parts. *Dictation* holds the shortcut, the spoken languages, device, microphone
+and how text is inserted. *Application* holds the language of the application itself (English or
+Slovak, `ui_language`), the appearance (light, dark or the system's setting, `theme`), start at
+login and notifications. The spoken languages and the application language are independent.
+
+Choosing two or more spoken languages needs a small language detector (27 MB); the language
+dialog offers to download it and applies the choice when the download is done.
 
 | File | Purpose |
 |---|---|
@@ -85,13 +99,12 @@ On other desktops, bind `ostt toggle` in the desktop's keyboard settings.
 with one line changed: upstream drops the Super modifier on Linux, and the shortcut field needs it.
 
 Icons in the window come from the [Phosphor](https://phosphoricons.com) icon font (MIT) through the
-`egui-phosphor` crate. The logo is the application icon (`audio-input-microphone`) taken from the
+`egui-phosphor` crate; the application icon is rendered with `resvg`. The logo is the application icon (`audio-input-microphone`) taken from the
 user's icon theme at run time, so it matches the dock and launcher; a drawn mark is the fallback.
 
 ## Not ported
 
-Live subtitles, language-detector setup beyond `ostt download langid`,
-and the Android integration APIs.
+Live subtitles and the Android integration APIs.
 
 ## Licence
 
