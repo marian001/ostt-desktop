@@ -85,7 +85,8 @@ On other desktops, bind `ostt toggle` in the desktop's keyboard settings.
 with one line changed: upstream drops the Super modifier on Linux, and the shortcut field needs it.
 
 Icons in the window come from the [Phosphor](https://phosphoricons.com) icon font (MIT) through the
-`egui-phosphor` crate; the logo is drawn in code.
+`egui-phosphor` crate. The logo is the application icon (`audio-input-microphone`) taken from the
+user's icon theme at run time, so it matches the dock and launcher; a drawn mark is the fallback.
 
 ## Not ported
 

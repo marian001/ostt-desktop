@@ -9,6 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::appearance;
 use crate::catalog;
 use crate::config::{self, Config};
 use crate::i18n::{self, t, tf};
@@ -126,6 +127,8 @@ struct App {
     detector_apply: bool,
     detector_error: String,
     shot: Option<(String, u32)>,
+    /// The application icon from the icon theme; `None` when the theme has none.
+    logo: Option<egui::TextureHandle>,
 }
 
 /// Width of the label column, shared by the settings sections so their controls line up.
@@ -190,7 +193,13 @@ fn speaks_slovak(file: &str) -> bool {
 }
 
 fn poll(service: Arc<Mutex<Service>>, ctx: egui::Context) {
+    let mut round = 0u32;
     std::thread::spawn(move || loop {
+        // The system's light/dark setting can change while the window is open.
+        round += 1;
+        if round % 8 == 0 {
+            appearance::refresh_system();
+        }
         let mut next = Service::default();
         if let Ok(reply) = crate::daemon::request("status") {
             next.running = true;
@@ -246,7 +255,7 @@ impl App {
         // The stock theme draws secondary text and control outlines too faintly to read.
         for (theme, weak, outline) in [
             (egui::Theme::Dark, egui::Color32::from_gray(175), egui::Color32::from_gray(110)),
-            (egui::Theme::Light, egui::Color32::from_gray(80), egui::Color32::from_gray(150)),
+            (egui::Theme::Light, egui::Color32::from_gray(80), egui::Color32::from_gray(120)),
         ] {
             cc.egui_ctx.style_mut_of(theme, |style| {
                 style.visuals.weak_text_color = Some(weak);
@@ -256,6 +265,12 @@ impl App {
         let mut fonts = egui::FontDefinitions::default();
         egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
         cc.egui_ctx.set_fonts(fonts);
+        const LOGO_PIXELS: u32 = 160;
+        let logo = appearance::app_icon(LOGO_PIXELS).map(|pixels| {
+            let image = egui::ColorImage::from_rgba_premultiplied([LOGO_PIXELS as usize; 2], &pixels);
+            cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
+        });
+        appearance::refresh_system();
         let service = Arc::new(Mutex::new(Service::default()));
         poll(service.clone(), cc.egui_ctx.clone());
         let config = Config::load();
@@ -298,6 +313,7 @@ impl App {
             corrections_note: String::new(),
             autostart: systemctl(&["is-enabled", "--quiet", "ostt.service"]),
             shot,
+            logo,
         }
     }
 
@@ -333,11 +349,11 @@ impl App {
             (egui::Color32::from_rgb(150, 150, 150), t("Service not running").to_string())
         } else {
             match service.word.as_str() {
-                "recording" => (egui::Color32::from_rgb(220, 60, 60), t("Recording").to_string()),
-                "transcribing" => (egui::Color32::from_rgb(230, 160, 40), t("Transcribing").to_string()),
-                "loading" => (egui::Color32::from_rgb(230, 160, 40), t("Loading model").to_string()),
-                "error" => (egui::Color32::from_rgb(220, 60, 60), t("Model not loaded").to_string()),
-                _ => (egui::Color32::from_rgb(70, 170, 90), t("Ready").to_string()),
+                "recording" => (red(ui), t("Recording").to_string()),
+                "transcribing" => (amber(ui), t("Transcribing").to_string()),
+                "loading" => (amber(ui), t("Loading model").to_string()),
+                "error" => (red(ui), t("Model not loaded").to_string()),
+                _ => (green(ui), t("Ready").to_string()),
             }
         };
         ui.horizontal(|ui| {
@@ -354,7 +370,7 @@ impl App {
             }
         }
         if !service.error.is_empty() {
-            ui.colored_label(egui::Color32::from_rgb(220, 60, 60), &service.error);
+            ui.colored_label(red(ui), &service.error);
         }
     }
 
@@ -369,7 +385,7 @@ impl App {
         }
         if self.needs_language() {
             ui.colored_label(
-                egui::Color32::from_rgb(230, 160, 40),
+                amber(ui),
                 t("Canary needs a language. Without one it may translate into English — set it under Settings."),
             );
         }
@@ -484,7 +500,7 @@ impl App {
         );
         if self.needs_language() {
             ui.colored_label(
-                egui::Color32::from_rgb(230, 160, 40),
+                amber(ui),
                 t("Canary needs a language. Without one it may translate into English — set it under Settings."),
             );
         }
@@ -529,7 +545,7 @@ impl App {
                         egui::Label::new(egui::RichText::new(if speaks_slovak(entry.file) { "SK" } else { "" }).weak()),
                     );
                     if is_active {
-                        ui.label(egui::RichText::new(ib(ph::CHECK_CIRCLE, t("In use"))).color(egui::Color32::from_rgb(70, 170, 90)));
+                        ui.label(egui::RichText::new(ib(ph::CHECK_CIRCLE, t("In use"))).color(green(ui)));
                     } else if downloading == Some(entry.file) {
                         let done = self
                             .download
@@ -821,6 +837,18 @@ impl App {
                 });
                 ui.end_row();
 
+                ui.label(t("Appearance"));
+                let theme = self.config.get("theme");
+                let shown = appearance::CHOICES.iter().find(|(key, _)| *key == theme).map(|(_, label)| *label).unwrap_or(appearance::CHOICES[0].1);
+                egui::ComboBox::from_id_salt("theme").width(380.0).selected_text(t(shown)).show_ui(ui, |ui| {
+                    for (key, label) in appearance::CHOICES {
+                        if ui.selectable_label(theme == *key, t(label)).clicked() {
+                            change = Some(("theme", key.to_string()));
+                        }
+                    }
+                });
+                ui.end_row();
+
                 ui.label(t("Startup"));
                 if ui.checkbox(&mut self.autostart, t("Start the service when I log in")).changed() {
                     let wanted = self.autostart;
@@ -1021,7 +1049,7 @@ impl App {
                 _ => tf("Each recording is matched to one of: {names}.", &[("names", &names)]),
             };
             ui.label(summary);
-            let amber = egui::Color32::from_rgb(230, 160, 40);
+            let amber = amber(ui);
             if dialog.selected.is_empty() && active.starts_with("canary") {
                 ui.colored_label(amber, t("Canary needs a language; without one it may translate into English."));
             }
@@ -1043,7 +1071,7 @@ impl App {
                         ui.add(egui::ProgressBar::new(done.min(1.0)).show_percentage());
                         ui.label(egui::RichText::new(t("Downloading — your languages are applied when it finishes.")).weak());
                     } else if !self.detector_error.is_empty() {
-                        ui.colored_label(egui::Color32::from_rgb(220, 60, 60), &self.detector_error);
+                        ui.colored_label(red(ui), &self.detector_error);
                     }
                 });
             }
@@ -1171,11 +1199,29 @@ impl eframe::App for App {
                 }
             }
         }
+        let dark = appearance::wants_dark(&self.config.get("theme"));
+        if ui.visuals().dark_mode != dark {
+            ui.ctx().set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+        }
         let service = lock(&self.service).clone();
         egui::Panel::left("nav").resizable(false).exact_size(170.0).show(ui, |ui| {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                logo(ui, 40.0);
+                match &self.logo {
+                    Some(texture) => {
+                        // The icon is dark; a light plate keeps it readable in the dark theme
+                        // and gives the same mark in both.
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+                        let (plate, edge) = if ui.visuals().dark_mode {
+                            (egui::Color32::from_gray(222), egui::Color32::from_gray(222))
+                        } else {
+                            (egui::Color32::WHITE, egui::Color32::from_gray(190))
+                        };
+                        ui.painter().rect(rect, 9.0, plate, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+                        egui::Image::new(texture).paint_at(ui, rect.shrink(4.0));
+                    }
+                    None => drawn_logo(ui, 40.0),
+                }
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.label(egui::RichText::new("OSTT").size(21.0).strong());
@@ -1201,7 +1247,7 @@ impl eframe::App for App {
         if !self.notice.is_empty() {
             egui::Panel::bottom("notice").show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.colored_label(egui::Color32::from_rgb(220, 60, 60), &self.notice);
+                    ui.colored_label(red(ui), &self.notice);
                     if ui.small_button(ib(ph::X, t("Dismiss"))).clicked() {
                         self.notice.clear();
                     }
@@ -1262,8 +1308,28 @@ impl eframe::App for App {
     }
 }
 
-/// The application colour: the logo and the icons beside headings.
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(58, 130, 246);
+/// Colours that carry meaning, in a shade that reads on the current background.
+fn shade(ui: &egui::Ui, on_dark: (u8, u8, u8), on_light: (u8, u8, u8)) -> egui::Color32 {
+    let (r, g, b) = if ui.visuals().dark_mode { on_dark } else { on_light };
+    egui::Color32::from_rgb(r, g, b)
+}
+
+/// The application colour: the icons beside headings.
+fn accent(ui: &egui::Ui) -> egui::Color32 {
+    shade(ui, (58, 130, 246), (29, 78, 216))
+}
+
+fn amber(ui: &egui::Ui) -> egui::Color32 {
+    shade(ui, (230, 160, 40), (161, 98, 7))
+}
+
+fn green(ui: &egui::Ui) -> egui::Color32 {
+    shade(ui, (70, 170, 90), (21, 128, 61))
+}
+
+fn red(ui: &egui::Ui) -> egui::Color32 {
+    shade(ui, (220, 60, 60), (185, 28, 28))
+}
 
 /// A button or menu label with its icon in front.
 fn ib(icon: &str, text: &str) -> String {
@@ -1274,7 +1340,7 @@ fn ib(icon: &str, text: &str) -> String {
 fn section(ui: &mut egui::Ui, icon: &str, text: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
-        ui.label(egui::RichText::new(icon).size(17.0).color(ACCENT));
+        ui.label(egui::RichText::new(icon).size(17.0).color(accent(ui)));
         ui.label(egui::RichText::new(text).strong());
     });
 }
@@ -1283,22 +1349,22 @@ fn section(ui: &mut egui::Ui, icon: &str, text: &str) {
 fn page_title(ui: &mut egui::Ui, icon: &str, text: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 9.0;
-        ui.label(egui::RichText::new(icon).size(24.0).color(ACCENT));
+        ui.label(egui::RichText::new(icon).size(24.0).color(accent(ui)));
         ui.label(egui::RichText::new(text).heading().strong());
     });
 }
 
-/// The application mark: a white microphone on a rounded accent tile.
-fn logo(ui: &mut egui::Ui, size: f32) {
+/// The application mark, used when the icon theme has no picture for the application: a
+/// microphone on a rounded accent tile.
+fn drawn_logo(ui: &mut egui::Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let tile = accent(ui);
     let painter = ui.painter();
     let unit = size / 40.0;
     let white = egui::Color32::WHITE;
     let at = |x: f32, y: f32| rect.min + egui::vec2(x * unit, y * unit);
-    painter.rect_filled(rect, 10.0 * unit, ACCENT);
-    // Capsule.
+    painter.rect_filled(rect, 10.0 * unit, tile);
     painter.rect_filled(egui::Rect::from_min_max(at(15.5, 8.0), at(24.5, 23.0)), 4.5 * unit, white);
-    // Cradle: the lower half of a circle around the capsule.
     let stroke = egui::Stroke::new(2.2 * unit, white);
     let cradle: Vec<egui::Pos2> = (0..=16)
         .map(|step| {
@@ -1307,7 +1373,6 @@ fn logo(ui: &mut egui::Ui, size: f32) {
         })
         .collect();
     painter.add(egui::Shape::line(cradle, stroke));
-    // Stem and foot.
     painter.line_segment([at(20.0, 27.5), at(20.0, 32.0)], stroke);
     painter.line_segment([at(15.0, 32.0), at(25.0, 32.0)], stroke);
 }
@@ -1478,7 +1543,7 @@ pub fn run() -> Result<(), String> {
         viewport: egui::ViewportBuilder::default()
             .with_title(t("Offline speech to text"))
             .with_app_id("ostt")
-            .with_inner_size([940.0, 780.0])
+            .with_inner_size([940.0, 820.0])
             .with_min_inner_size([780.0, 520.0]),
         ..Default::default()
     };

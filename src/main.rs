@@ -32,6 +32,7 @@ mod transcript_cleanup;
 #[path = "core/transcript_guard.rs"]
 mod transcript_guard;
 
+mod appearance;
 mod audio_io;
 mod catalog;
 mod config;
