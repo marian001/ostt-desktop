@@ -34,6 +34,8 @@ struct Service {
     translating: bool,
     error: String,
     last: String,
+    /// The latest test recording with its running number; `None` when not reported.
+    test: Option<(u64, String)>,
 }
 
 #[derive(Default)]
@@ -105,7 +107,10 @@ struct App {
     confirm_remove: Option<&'static str>,
     notice: String,
     result: String,
-    shown_last: String,
+    /// The transcript the field was first filled with, and the number of the last test
+    /// recording already added to it.
+    filled: bool,
+    shown_test: Option<u64>,
     terms: String,
     terms_note: String,
     corrections: String,
@@ -211,8 +216,11 @@ fn poll(service: Arc<Mutex<Service>>, ctx: egui::Context) {
                 if let Ok(last) = crate::daemon::request("last") {
                     next.last = last.strip_prefix("ok ").unwrap_or("").to_string();
                 }
+                next.test = crate::daemon::request("last-test").ok().and_then(|reply| parse_test(&reply));
             } else {
-                next.last = lock(&service).last.clone();
+                let previous = lock(&service);
+                next.last = previous.last.clone();
+                next.test = previous.test.clone();
             }
         }
         *lock(&service) = next;
@@ -282,7 +290,8 @@ impl App {
             confirm_remove: None,
             notice: String::new(),
             result: String::new(),
-            shown_last: String::new(),
+            filled: false,
+            shown_test: None,
             terms: std::fs::read_to_string(config::terms_path()).unwrap_or_default(),
             terms_note: String::new(),
             corrections: std::fs::read_to_string(config::corrections_path()).unwrap_or_default(),
@@ -390,15 +399,24 @@ impl App {
         });
         if let Some(done) = lock(&self.file_job).done.take() {
             match done {
-                Ok(text) => self.result = text,
+                Ok(text) => append_transcript(&mut self.result, &text),
                 Err(error) => self.notice = error,
             }
         }
-        // Only a new transcript replaces the field; a status poll that briefly reports nothing
-        // must not throw away what the user has corrected.
-        if !service.last.is_empty() && service.last != self.shown_last {
-            self.shown_last = service.last.clone();
-            self.result = service.last.clone();
+        // The field is the user's: it starts with the last transcript, and from then on each
+        // test recording is added to what is there. Only Clear empties it.
+        if !self.filled && service.running && service.word == "idle" {
+            self.filled = true;
+            if self.result.is_empty() {
+                self.result = service.last.clone();
+            }
+            self.shown_test = service.test.as_ref().map(|(number, _)| *number);
+        } else if self.filled {
+            if let Some((number, text)) = &service.test {
+                if is_new_test(&mut self.shown_test, *number) {
+                    append_transcript(&mut self.result, text);
+                }
+            }
         }
         let field = transcript_box(ui, &mut self.result);
         // Self-check hook: with OSTT_GUI_FOCUS the field takes keyboard focus on start.
@@ -1313,6 +1331,33 @@ fn languages_line(langs: &str, translating: bool) -> Option<String> {
     Some(line)
 }
 
+/// Reads the service's `last-test` reply: `ok <number> <text>`.
+fn parse_test(reply: &str) -> Option<(u64, String)> {
+    let rest = reply.strip_prefix("ok ")?;
+    let (number, text) = rest.split_once(' ').unwrap_or((rest, ""));
+    Some((number.parse().ok()?, text.to_string()))
+}
+
+/// Whether test recording `number` has not been added to the field yet; remembers it. A
+/// number going backwards means the service restarted, which is not a new recording.
+fn is_new_test(shown: &mut Option<u64>, number: u64) -> bool {
+    let new = shown.is_some_and(|seen| number > seen);
+    *shown = Some(number);
+    new
+}
+
+/// Adds a transcript after what is already in the field, separated by one space.
+fn append_transcript(field: &mut String, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    if !field.is_empty() && !field.ends_with(char::is_whitespace) {
+        field.push(' ');
+    }
+    field.push_str(text);
+}
+
 /// The transcript field on the Dictation page. It edits the text in place, so corrections
 /// stay until the next transcript arrives and Copy takes the corrected text.
 fn transcript_box(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
@@ -1349,6 +1394,45 @@ mod tests {
         assert_eq!(languages_line("de", true).as_deref(), Some("Language: German  ·  translated to English"));
         // A service that does not report languages shows nothing rather than a guess.
         assert_eq!(languages_line("", false), None);
+    }
+
+    #[test]
+    fn each_test_recording_is_added_after_the_existing_text() {
+        let mut field = String::new();
+        append_transcript(&mut field, "Prvá veta.");
+        assert_eq!(field, "Prvá veta.");
+        append_transcript(&mut field, " Druhá veta. ");
+        assert_eq!(field, "Prvá veta. Druhá veta.");
+        // Text the user ended with a line break or a space gets no extra space.
+        field.push('\n');
+        append_transcript(&mut field, "Tretia.");
+        assert_eq!(field, "Prvá veta. Druhá veta.\nTretia.");
+        // A recording without speech changes nothing.
+        append_transcript(&mut field, "  ");
+        assert_eq!(field, "Prvá veta. Druhá veta.\nTretia.");
+    }
+
+    #[test]
+    fn a_recording_is_added_once_even_when_the_words_repeat() {
+        let mut shown = None;
+        // What the service already had when the window opened is not a new recording.
+        assert!(!is_new_test(&mut shown, 3));
+        assert!(!is_new_test(&mut shown, 3));
+        assert!(is_new_test(&mut shown, 4));
+        assert!(!is_new_test(&mut shown, 4));
+        // The same words again are still a new recording: the number moved.
+        assert!(is_new_test(&mut shown, 5));
+        // A restarted service counts from zero; that is not a recording, the next one is.
+        assert!(!is_new_test(&mut shown, 0));
+        assert!(is_new_test(&mut shown, 1));
+    }
+
+    #[test]
+    fn last_test_reply_is_parsed_with_and_without_text() {
+        assert_eq!(parse_test("ok 2 dobrý deň"), Some((2, "dobrý deň".to_string())));
+        assert_eq!(parse_test("ok 0 "), Some((0, String::new())));
+        assert_eq!(parse_test("ok 0"), Some((0, String::new())));
+        assert_eq!(parse_test("error unknown command 'last-test'"), None);
     }
 
     #[test]

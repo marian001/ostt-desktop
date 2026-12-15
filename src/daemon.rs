@@ -31,6 +31,10 @@ struct State {
     /// A test recording from the settings window: keep the text, type it nowhere.
     quiet: bool,
     last_text: String,
+    /// The latest test recording and how many there have been, so the settings window can
+    /// tell a new one from the one it already shows, even when the words are the same.
+    test_text: String,
+    test_count: u64,
     model: String,
     backend: String,
     languages: Vec<String>,
@@ -282,6 +286,10 @@ impl Daemon {
         let quiet = {
             let mut state = lock(&self.state);
             state.last_text = text.clone();
+            if state.quiet {
+                state.test_text = text.clone();
+                state.test_count += 1;
+            }
             state.quiet
         };
         if quiet {
@@ -376,6 +384,10 @@ impl Daemon {
             "status" => self.status(),
             "languages" => format!("ok {}", lock(&self.state).languages.join(",")),
             "last" => format!("ok {}", lock(&self.state).last_text.replace('\n', " ")),
+            "last-test" => {
+                let state = lock(&self.state);
+                format!("ok {} {}", state.test_count, state.test_text.replace('\n', " "))
+            }
             "copy-last" => self.copy_last(),
             "reload-ui" => {
                 crate::i18n::init();
@@ -440,6 +452,8 @@ pub fn run() -> Result<(), String> {
             started: None,
             quiet: false,
             last_text: String::new(),
+            test_text: String::new(),
+            test_count: 0,
             model: String::new(),
             backend: String::new(),
             languages: Vec::new(),
