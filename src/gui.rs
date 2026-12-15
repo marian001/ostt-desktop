@@ -129,6 +129,8 @@ struct App {
     shot: Option<(String, u32)>,
     /// The application icon from the icon theme; `None` when the theme has none.
     logo: Option<egui::TextureHandle>,
+    /// Pages asked for by later starts of the program while this window is open.
+    requests: Requests,
 }
 
 /// Width of the label column, shared by the settings sections so their controls line up.
@@ -314,6 +316,7 @@ impl App {
             autostart: systemctl(&["is-enabled", "--quiet", "ostt.service"]),
             shot,
             logo,
+            requests: Requests::default(),
         }
     }
 
@@ -596,8 +599,8 @@ impl App {
             }
             Some(("download", file)) => {
                 let entry = catalog::MODELS.iter().find(|entry| entry.file == file);
-                let exe = std::env::current_exe();
-                if let (Some(entry), Ok(exe)) = (entry, exe) {
+                if let Some(entry) = entry {
+                    let exe = config::self_exe();
                     match Command::new(exe)
                         .args(["download", &entry.id()])
                         .env("OSTT_QUIET_DOWNLOAD", "1")
@@ -1088,7 +1091,7 @@ impl App {
                 if ui.add_enabled(!downloading, egui::Button::new(primary)).clicked() || act_hook {
                     if needs_detector {
                         self.detector_error.clear();
-                        self.detector = std::env::current_exe().ok().and_then(|exe| {
+                        self.detector = Some(config::self_exe()).and_then(|exe| {
                             Command::new(exe)
                                 .args(["download", "langid"])
                                 .env("OSTT_QUIET_DOWNLOAD", "1")
@@ -1202,6 +1205,15 @@ impl eframe::App for App {
         let dark = appearance::wants_dark(&self.config.get("theme"));
         if ui.visuals().dark_mode != dark {
             ui.ctx().set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+        }
+        // Another start of the program asked for this window: show it, on the page it named.
+        let asked: Vec<String> = std::mem::take(&mut *lock(&self.requests));
+        if let Some(last) = asked.last() {
+            if let Some(page) = page_named(last) {
+                self.page = page;
+            }
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         let service = lock(&self.service).clone();
         egui::Panel::left("nav").resizable(false).exact_size(170.0).show(ui, |ui| {
@@ -1523,22 +1535,61 @@ mod tests {
     }
 }
 
-/// Opens the settings window as its own process (used by the tray menu).
-pub fn spawn_window() {
-    if let Ok(exe) = std::env::current_exe() {
-        let child = Command::new(exe).arg("gui").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-        if let Ok(mut child) = child {
-            // Reap it when it closes, so the service does not collect dead children.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
+/// Opens the window on `page` as its own process (used by the tray menu). When a window is
+/// already open, the new process hands the request to it and ends.
+pub fn spawn_window(page: &str) -> Result<(), String> {
+    let exe = config::self_exe();
+    let mut child = Command::new(&exe)
+        .args(["gui", page])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("{}: {error}", exe.display()))?;
+    // Reap it when it closes, so the service does not collect dead children.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+fn page_named(name: &str) -> Option<Page> {
+    match name {
+        "dictation" => Some(Page::Dictation),
+        "models" => Some(Page::Models),
+        "dictionary" => Some(Page::Dictionary),
+        "settings" => Some(Page::Settings),
+        _ => None,
     }
 }
 
-pub fn run() -> Result<(), String> {
+/// Requests from later starts of the program: the page each one asked for.
+type Requests = Arc<Mutex<Vec<String>>>;
+
+/// Listens for later starts. Returns `None` when another window already took the request.
+fn claim_window(page: &str) -> Option<(std::os::unix::net::UnixListener, std::path::PathBuf)> {
+    use std::io::Write;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let path = config::window_socket_path();
+    // The self-check hook always opens its own window, so screenshots never land elsewhere.
+    let own_window = std::env::var_os("OSTT_GUI_SHOT").is_some() && std::env::var_os("OSTT_GUI_SINGLE").is_none();
+    if !own_window {
+        if let Ok(mut open_window) = UnixStream::connect(&path) {
+            if writeln!(open_window, "show {page}").is_ok() {
+                return None;
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    UnixListener::bind(&path).ok().map(|listener| (listener, path))
+}
+
+pub fn run(page: Option<&str>) -> Result<(), String> {
     crate::inject::ensure_session_env();
     i18n::init();
+    let page = page.unwrap_or("").to_string();
+    let Some((listener, socket)) = claim_window(&page) else { return Ok(()) };
+    let requests: Requests = Arc::new(Mutex::new(Vec::new()));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(t("Offline speech to text"))
@@ -1547,5 +1598,33 @@ pub fn run() -> Result<(), String> {
             .with_min_inner_size([780.0, 520.0]),
         ..Default::default()
     };
-    eframe::run_native("ostt", options, Box::new(|cc| Ok(Box::new(App::new(cc))))).map_err(|e| e.to_string())
+    let inbox = requests.clone();
+    let result = eframe::run_native(
+        "ostt",
+        options,
+        Box::new(move |cc| {
+            let ctx = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for stream in listener.incoming().flatten() {
+                    let mut line = String::new();
+                    if std::io::BufReader::new(stream).read_line(&mut line).is_ok() {
+                        if let Some(page) = line.trim().strip_prefix("show") {
+                            lock(&inbox).push(page.trim().to_string());
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+            });
+            let mut app = App::new(cc);
+            if let Some(page) = page_named(&page) {
+                app.page = page;
+            }
+            app.requests = requests;
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| e.to_string());
+    let _ = std::fs::remove_file(socket);
+    result
 }

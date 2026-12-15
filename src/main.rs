@@ -67,7 +67,7 @@ Without the service:
   ostt record [seconds]       record the microphone (Enter to finish) and print the text
 
 Setup:
-  ostt gui                    open the settings window
+  ostt gui [page]             open the window (dictation, models, dictionary, settings); an open one is reused
   ostt models                 list the model catalogue and what is installed
   ostt download [id|langid]   download and verify a model (default: Parakeet TDT 0.6B v3 Q4)
   ostt use <id>               select an installed model
@@ -323,7 +323,8 @@ fn main() {
         }
         "gui" | "settings" => {
             quiet_native_logs();
-            if let Err(error) = gui::run() {
+            let page = if command == "settings" { Some("settings") } else { rest.first().map(String::as_str) };
+            if let Err(error) = gui::run(page) {
                 fail(error);
             }
         }

@@ -85,8 +85,14 @@ impl ksni::Tray for OsttTray {
             }
             .into(),
             StandardItem {
+                label: t("Open application").into(),
+                activate: Box::new(|_| open_window("dictation")),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
                 label: t("Settings…").into(),
-                activate: Box::new(|_| crate::gui::spawn_window()),
+                activate: Box::new(|_| open_window("settings")),
                 ..Default::default()
             }
             .into(),
@@ -110,6 +116,14 @@ impl ksni::Tray for OsttTray {
             }
             .into(),
         ]
+    }
+}
+
+/// Opens the window; a failure is shown instead of leaving a menu item that does nothing.
+fn open_window(page: &str) {
+    if let Err(error) = crate::gui::spawn_window(page) {
+        eprintln!("ostt: cannot open the window: {error}");
+        crate::inject::notify(t("Could not open the window"), &error, 8000, true);
     }
 }
 

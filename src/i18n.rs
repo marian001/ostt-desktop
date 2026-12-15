@@ -239,6 +239,8 @@ const SLOVAK_TEXTS: &[(&str, &str)] = &[
     ("Discard recording", "Zahodiť nahrávku"),
     ("Copy last transcript", "Kopírovať posledný prepis"),
     ("Settings…", "Nastavenia…"),
+    ("Open application", "Otvoriť aplikáciu"),
+    ("Could not open the window", "Okno sa nepodarilo otvoriť"),
     ("Reload model and settings", "Znova načítať model a nastavenia"),
     ("Quit", "Ukončiť"),
     ("recording", "nahrávam"),

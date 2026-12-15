@@ -75,6 +75,47 @@ pub fn socket_path() -> PathBuf {
     runtime_dir().join("ostt.sock")
 }
 
+/// Where an open window listens, so a second start shows that window instead of another one.
+pub fn window_socket_path() -> PathBuf {
+    runtime_dir().join("ostt-window.sock")
+}
+
+/// The program to start for a child process (window, download).
+///
+/// A long-running service outlives its own file: after an update the kernel reports the old
+/// path as "... (deleted)", which cannot be started. The name the service was started under
+/// still points at the current program, so that is used instead.
+pub fn self_exe() -> PathBuf {
+    choose_exe(std::env::current_exe().ok(), std::env::args_os().next().map(PathBuf::from))
+}
+
+fn choose_exe(current: Option<PathBuf>, started_as: Option<PathBuf>) -> PathBuf {
+    match (current, started_as) {
+        (Some(current), _) if current.is_file() => current,
+        (_, Some(started_as)) => started_as,
+        (Some(current), None) => current,
+        (None, None) => PathBuf::from("ostt"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_program_is_started_under_the_name_it_was_launched_with() {
+        let here = std::env::current_exe().expect("test binary");
+        let launched = PathBuf::from("/home/user/.local/bin/ostt");
+        // The file is still there: use it.
+        assert_eq!(choose_exe(Some(here.clone()), Some(launched.clone())), here);
+        // Replaced by an update: the kernel's path no longer exists.
+        let gone = PathBuf::from("/opt/ostt/target/release/ostt (deleted)");
+        assert_eq!(choose_exe(Some(gone.clone()), Some(launched.clone())), launched);
+        assert_eq!(choose_exe(None, Some(launched.clone())), launched);
+        assert_eq!(choose_exe(Some(gone.clone()), None), gone);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     values: BTreeMap<String, String>,

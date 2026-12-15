@@ -368,7 +368,7 @@ pub fn set(combo: &Combo) -> Result<(), String> {
         .and_then(|config| config.parent())
         .map(|home| home.join(".local/bin/ostt"))
         .filter(|path| path.exists())
-        .or_else(|| std::env::current_exe().ok())
+        .or_else(|| Some(crate::config::self_exe()))
         .ok_or("cannot locate the ostt program")?;
     let entry = format!(
         "(\n        modifiers: [{}],\n        key: \"{}\",\n        description: Some(\"{DESCRIPTION}\"),\n    ): Spawn(\"{} toggle\")",
