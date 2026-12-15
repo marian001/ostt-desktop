@@ -369,7 +369,11 @@ impl App {
             self.shown_last = service.last.clone();
             self.result = service.last.clone();
         }
-        transcript_box(ui, &mut self.result);
+        let field = transcript_box(ui, &mut self.result);
+        // Self-check hook: with OSTT_GUI_FOCUS the field takes keyboard focus on start.
+        if self.shot.as_ref().is_some_and(|(_, frames)| *frames == 3) && std::env::var_os("OSTT_GUI_FOCUS").is_some() {
+            field.request_focus();
+        }
         ui.horizontal(|ui| {
             if ui.add_enabled(!self.result.is_empty(), egui::Button::new("Copy")).clicked() {
                 ui.ctx().copy_text(self.result.clone());
